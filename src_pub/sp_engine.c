@@ -57,7 +57,7 @@
 #include <time.h>
 
 #ifndef SP_VERSION
-#define SP_VERSION "0.2.0"       /* same numbering as the internal edition */
+#define SP_VERSION "0.2.1"       /* same numbering as the internal edition */
 #endif
 #define SP_MAX_PARAMS 1024
 #define SP_KEY_LEN 32
