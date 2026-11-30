@@ -2,3 +2,6 @@
 *.png binary
 *.jpg binary
 *.ttf binary
+*.sth binary
+*.sti binary
+*.stw binary

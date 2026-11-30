@@ -7,10 +7,17 @@ Sonic Synth, Miroslav Philharmonik, OmniSynth 2 and others built in that format.
 
 ## No sounds included
 
-This plugin provides no sounds of its own, apart from one test preset made from
-a royalty-free SF2 sound font (to come). Its only purpose is to let the
-legitimate owners of sound libraries in this format use them on their
-standalone MPC. You need your own copy of the libraries.
+This plugin provides no sounds of its own, apart from two test presets. Its only
+purpose is to let the legitimate owners of sound libraries in this format use
+them on their standalone MPC. You need your own copy of the libraries.
+
+## Test presets
+
+`TestPresets/` holds two presets (`Pipe/Pan Flute`, `Pipe/Piccolo`) converted to
+the SampleTank 2 format from the free GeneralUser GS v2.0.3 SoundFont by
+S. Christian Collins, under its own license (`TestPresets/LICENSE GeneralUser GS.txt`),
+not the GPL. They let you check the plugin without any library: copy the
+`TestPresets` folder to a drive the MPC sees, then select it on the SETUP page.
 
 ## Disclaimer
 
@@ -50,5 +57,6 @@ Docker (gcc:12) and a copy of `mpc-vst-plugins` are required; copy
 SamplePanzer is free software, released under the GNU General Public License,
 version 3 or (at your option) any later version: see `LICENSE`.
 The plugin binaries also include the `mpc-vst-plugins` wrapper (MIT License).
+The test presets keep the GeneralUser GS license (see above).
 The home picture (`art/home_painted.jpg`) is AI-generated. Fonts: Titillium Web,
 SIL Open Font License (`vst_pub/fonts/OFL.txt`).

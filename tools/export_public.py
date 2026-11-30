@@ -43,6 +43,8 @@ tests_pub/tmp/
 *.so
 *.o
 __pycache__/
+# free test presets shipped with the plugin (GeneralUser GS licence)
+!TestPresets/**
 """
 
 
