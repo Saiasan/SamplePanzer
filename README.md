@@ -5,6 +5,8 @@ SamplePanzer is an instrument plugin for the Akai MPC in standalone mode
 (`.sti`, `.sth`, `.stw`, `.stip` files), such as the SampleTank 2 libraries,
 Sonic Synth, Miroslav Philharmonik, OmniSynth 2 and others built in that format.
 
+![SamplePanzer HOME page on an MPC, playing the Pan Flute test preset](art/screenshot_home.png)
+
 ## No sounds included
 
 This plugin provides no sounds of its own, apart from two test presets. Its only
