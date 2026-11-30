@@ -1,8 +1,29 @@
 # SamplePanzer
 
-A sample-playback instrument plugin for the Akai MPC (standalone, MPC OS 3.10.1+),
-written from scratch. It plays the SampleTank 2 library that you own: no sound,
-preset or sample is included in this repository or in its releases.
+SamplePanzer is an instrument plugin for the Akai MPC in standalone mode
+(MPC OS 3.10.1 or later). It plays sound libraries in the SampleTank 2 format
+(`.sti`, `.sth`, `.stw`, `.stip` files), such as the SampleTank 2 libraries,
+Sonic Synth, Miroslav Philharmonik, OmniSynth 2 and others built in that format.
+
+## No sounds included
+
+This plugin provides no sounds of its own, apart from one test preset made from
+a royalty-free SF2 sound font (to come). Its only purpose is to let the
+legitimate owners of sound libraries in this format use them on their
+standalone MPC. You need your own copy of the libraries.
+
+## Disclaimer
+
+This project is independent. It is not affiliated with, endorsed by or
+supported by IK Multimedia, nor by any of the authors or publishers of the
+libraries named above. SampleTank and all library, instrument and program names
+are trademarks or property of their respective owners and are used here only to
+describe compatibility.
+
+SamplePanzer is a clean-room reimplementation: the file format and the sound
+processing were rebuilt from documentation of observed behaviour and bench
+measurements. It contains no code, data or assets belonging to IK Multimedia or
+to the library publishers.
 
 ## Install on the MPC
 
@@ -12,6 +33,8 @@ preset or sample is included in this repository or in its releases.
    External Plugin Support.
 3. Load SamplePanzer as a plugin instrument, then pick your library folder on the
    SETUP page.
+
+Third-party plugins are not supported by inMusic / Akai: save your work often.
 
 ## Build
 
@@ -23,5 +46,10 @@ Docker (gcc:12) and a copy of `mpc-vst-plugins` are required; copy
 
 `bash tools/test_port_pub.sh` runs the off-device tests.
 
+## License
+
+SamplePanzer is free software, released under the GNU General Public License,
+version 3 or (at your option) any later version: see `LICENSE`.
+The plugin binaries also include the `mpc-vst-plugins` wrapper (MIT License).
 The home picture (`art/home_painted.jpg`) is AI-generated. Fonts: Titillium Web,
 SIL Open Font License (`vst_pub/fonts/OFL.txt`).
