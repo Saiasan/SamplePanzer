@@ -34,7 +34,6 @@ to the library publishers.
 3. Load SamplePanzer as a plugin instrument, then pick your library folder on the
    SETUP page.
 
-Third-party plugins are not supported by inMusic / Akai: save your work often.
 
 ## Build
 
