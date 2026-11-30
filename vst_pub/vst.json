@@ -1,0 +1,24 @@
+{
+  "name": "SamplePanzer",
+  "vendor": "local",
+  "uid": "SPzP",
+  "version": 1003,
+  "targets": ["armv7", "aarch64"],
+  "so": "samplepanzer.so",
+  "params": "params.json",
+  "layout": "layout.conf",
+  "art": "html",
+  "title_font": "fonts/TitilliumWeb-SemiBold.ttf",
+  "defines": {"MODULE_SUBDIR": "\"library\"", "HAS_DISPLAY_REV": 1, "PARAM_TEXT_MAX": 48, "HAS_LFO_BPM": 1, "SP_FX_GROUPS": 1},
+  "build": {
+    "root": "..",
+    "sources": ["src_pub/sp_engine.c", "src_pub/sp_delta.c", "src_pub/sp_library.c", "src_pub/sp_load_sth.c", "src_pub/sp_load_sti.c", "src_pub/sp_load_stw.c", "src_pub/sp_load_stip.c",
+                "src_pub/sp_dsp.c", "src_pub/sp_edit.c", "src_pub/sp_edit_fx.c", "src_pub/sp_edit_host.c", "src_pub/sp_fx_chain.c", "src_pub/sp_voice.c", "src_pub/sp_psts.c", "src_pub/sp_fx_am_modulation.c", "src_pub/sp_fx_auto_pan.c", "src_pub/sp_fx_distortion.c", "src_pub/sp_fx_envelope_flanger.c", "src_pub/sp_fx_flanger.c", "src_pub/sp_fx_fm_modulation.c", "src_pub/sp_fx_grp_filt.c", "src_pub/sp_fx_grp_mod.c", "src_pub/sp_fx_grp_rev.c", "src_pub/sp_fx_leslie.c", "src_pub/sp_fx_limiter.c", "src_pub/sp_fx_multi_chorus.c", "src_pub/sp_fx_parameq.c", "src_pub/sp_fx_phaser.c", "src_pub/sp_fx_phonograph.c", "src_pub/sp_fx_preamp.c", "src_pub/sp_fx_stereo_chorus.c", "src_pub/sp_fx_stereo_echo.c", "src_pub/sp_fx_tonecontrol.c", "src_pub/sp_fx_tremolo.c", "src_pub/sp_fx_wah.c",
+                "src_pub/sp_fx_eqcomp.c", "src_pub/sp_fx_resfilter.c", "src_pub/sp_fx_lofi.c", "src_pub/sp_fx_chstrip.c", "src_pub/sp_fx_multifilter.c", "src_pub/sp_fx_compressor.c", "src_pub/sp_fx_overdrive.c", "src_pub/sp_fx_crusher.c", "src_pub/sp_fx_slicer.c", "src_pub/sp_fx_plate_reverb.c", "src_pub/sp_fx_hall_reverb.c", "src_pub/sp_fx_room_reverb.c", "src_pub/sp_fx_cabinet.c", "src_pub/sp_fx_cabinet_tab.c", "src_pub/sp_fx_spring.c",
+                "src_ui/ui_browse.c"],
+    "cflags": ["-Isrc_pub", "-Isrc_ui", "-O2", "-fno-strict-aliasing", "-std=gnu99", "-D_DEFAULT_SOURCE", "-D_FILE_OFFSET_BITS=64"],
+    "cflags_arm": ["-mfpu=neon", "-ffast-math"],
+    "cflags_aarch64": ["-ffast-math"],
+    "libs": ["-lm", "-lpthread"]
+  }
+}

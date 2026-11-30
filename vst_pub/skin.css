@@ -1,0 +1,33 @@
+/* SamplePanzer: gunmetal plates, red accents, red LCD text boxes. */
+@font-face { font-family: "Titillium Web"; font-weight: 600; src: url("fonts/TitilliumWeb-SemiBold.ttf"); }
+@font-face { font-family: "Titillium Web"; font-weight: 700; src: url("fonts/TitilliumWeb-Bold.ttf"); }
+
+:root {
+  --radius: 4px;
+  --sheen: 0.14;
+  --label-size: 15px;
+  --button-size: 16px;
+  --shadow: drop-shadow(0 3px 3px rgba(0, 0, 0, 0.7));
+}
+
+/* knobs: dark steel face, thick red value arc, white pointer */
+.knob-track { stroke: #14161a; }
+.knob-arc { stroke: #e0262b; filter: drop-shadow(0 0 2px rgba(255, 60, 50, 0.6)); }
+.knob-face { fill: #3a3e45; stroke: #0a0b0d; stroke-width: 2; }
+.knob-pointer { stroke: #f4f5f6; }
+
+/* text boxes look like the red screen */
+.box { fill: #1e0406; stroke: #5c0e12; stroke-width: 1.5; }
+.arrow-bg { fill: #3a0a0d; }
+.arrow { fill: #ff5a5f; }
+
+/* buttons: stencil caps */
+.button-tx { font-weight: 700; letter-spacing: 0.12em; }
+
+/* list tiles: dark plates, the current row lit red */
+.tile { stroke: #0a0b0d; stroke-width: 1; }
+.tile-border { stroke: #ff3b30; stroke-width: 2; }
+
+/* toggles */
+.pill-track { fill: #0c0d0f; stroke: #4a4f57; }
+.on .pill-thumb { fill: #ff3b30; filter: drop-shadow(0 0 4px rgba(255, 60, 50, 0.8)); }
