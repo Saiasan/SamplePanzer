@@ -2,7 +2,7 @@
 # Builds the MPC plugin (armv7 + aarch64, skin, pluginList entry) with the mpc-vst-plugins tools.
 #   ./build.sh [all|...]  from Git Bash on Windows (Docker Desktop) or from Linux/WSL
 # Needs a copy of https://github.com/sd88me/mpc-vst-plugins (MIT, see NOTICE) next to this folder
-# (../mpc-vst-plugins) or in MPC_VST.
+# (../mpc-vst-plugins) or in MPC_VST, with tools/mpc-vst-plugins.patch applied (see README).
 # Under Git Bash, /c/... paths given to `docker -v` are converted to C:/... for Docker Desktop.
 set -euo pipefail
 for _e in "$(dirname "$0")/local.env" "$(dirname "$0")/../local.env"; do if [ -f "$_e" ]; then set -a; . "$_e"; set +a; break; fi; done

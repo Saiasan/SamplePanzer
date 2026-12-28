@@ -20,7 +20,8 @@ under its own licence, see TestPresets/LICENSE GeneralUser GS.txt.
 3. mpc-vst-plugins
 ------------------
 The plugin is built with, and contains, the wrapper and skin tools of
-https://github.com/sd88me/mpc-vst-plugins, under this licence:
+https://github.com/sd88me/mpc-vst-plugins, with the changes in
+tools/mpc-vst-plugins.patch, under this licence:
 
 MIT License
 

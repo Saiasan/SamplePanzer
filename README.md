@@ -89,13 +89,23 @@ of SampleTank 3, and no decrypted file is written.
 
 ## Build
 
-Docker (gcc:12) and a copy of `mpc-vst-plugins` are required; copy
-`local.env.example` to `local.env` and set the paths, then:
+Docker, Git and Python are required. Get
+[mpc-vst-plugins](https://github.com/open-mpc/mpc-vst-plugins) at the commit used
+here, with unchanged line endings (needed on Windows), and add the few options the
+pages use:
+
+    git clone -c core.autocrlf=false https://github.com/open-mpc/mpc-vst-plugins.git
+    cd mpc-vst-plugins
+    git checkout d0c8af4
+    git apply /path/to/SamplePanzer/tools/mpc-vst-plugins.patch
+
+Copy `local.env.example` to `local.env` and set the paths, then:
 
     ./build.sh
     bash tools/release_public.sh <version>
 
-`bash tools/test_port_pub.sh` runs the off-device tests.
+`bash tools/test_port_pub.sh` runs the off-device tests. Run without a sound
+library, four checks on the `sound` list fail.
 
 ## License
 

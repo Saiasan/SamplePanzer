@@ -21,7 +21,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
 SCAN = ["src_pub", "vst_pub", "src_ui", "src_fmt", "tests_pub"]
 TOOLS = ["release_public.sh", "official_fix.py", "check_pub_clean.py", "test_port_pub.sh",
-         "make_art.py", "make_home.py", "make_layout.py", "make_params.py", "skin_only.sh", "skin_focus_fix.py", "make_test_sf2.py", "make_browser_images.py"]
+         "make_art.py", "make_home.py", "make_layout.py", "make_params.py", "skin_only.sh", "skin_focus_fix.py", "make_test_sf2.py", "make_browser_images.py",
+         "mpc-vst-plugins.patch"]
 TEXT = (".c", ".h", ".json", ".conf", ".css", ".py", ".sh", ".md", ".txt")
 RULES = [
     ("image address", re.compile(r"0x10[0-9a-fA-F]{6}\b")),
