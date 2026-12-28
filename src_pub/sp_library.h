@@ -43,7 +43,12 @@
 
 enum {
     SP_ENTRY_INSTRUMENT = 0,   /* .sth                                     */
-    SP_ENTRY_PRESET     = 1    /* .stip                                    */
+    SP_ENTRY_PRESET     = 1,   /* .stip                                    */
+    SP_ENTRY_USER       = 2,   /* .pnz user preset (src_ui/ui_pnz.h): its
+                                  sth_path is the source entry's path     */
+    SP_ENTRY_FMT        = 3    /* .sfz, or one preset of a .sf2: path
+                                  "file.sf2#<preset index>", id = bank and
+                                  program (src_fmt)                       */
 };
 
 typedef struct {
@@ -66,7 +71,10 @@ sp_library_t *sp_library_open(const char *root, const char *cache_dir);
  * library again: "<cache_dir>/samplepanzer-list-<FNV-1a of root>.txt".
  * list = 1: the list is read when it exists for this root, else the root
  * is walked and the list written; list = 2: the root is always walked and
- * the list rewritten (RESCAN, a newly chosen folder). An empty index is
+ * the list rewritten (RESCAN, a newly chosen folder); list = 3: the list
+ * gives everything but the user bank "<root>/User", which alone is walked
+ * again, then the list is rewritten (IMPORT, SAVE; a full walk when there
+ * is no list). An empty index is
  * neither written nor used; a name holding a TAB or a line break leaves the
  * list unwritten. Files added or removed outside the plugin show only after
  * a walk. list = 0 is sp_library_open. */
@@ -78,8 +86,14 @@ void sp_library_set_prepare(sp_library_t *lib, void (*fn)(void *ctx, sp_preset_t
 /* Stops the thread and frees every preset (no reference may remain). */
 void sp_library_close(sp_library_t *lib);
 
+/* "file.sf2#n": file part into out, returns n; a .sfz or .st3i: returns -1
+ * (out = path); -2 when the path is not an SF2/SFZ/ST3 sound. */
+int  sp_library_fmt_file(const char *path, char *out, size_t len);
+
 /* 1 once the index scan and the codec table are ready. */
 int  sp_library_scan_done(sp_library_t *lib);
+/* share of the folder walk done, 0..99 (0 with a list file) */
+int  sp_library_scan_pct(sp_library_t *lib);
 int  sp_library_count(sp_library_t *lib);
 /* Copies entry i; 0 on success, -1 out of range or scan not done. */
 int  sp_library_entry(sp_library_t *lib, int i, sp_lib_entry_t *out);
@@ -107,6 +121,8 @@ void sp_library_release(sp_library_t *lib, sp_preset_t *p);
 /* Short status line: "loading...", "<n> sounds | codec table: ...", or
  * the error of the last load. */
 void sp_library_status(sp_library_t *lib, char *buf, size_t n);
+/* share of the samples of the SF2 / SFZ / ST3 sound being loaded, 1..100; 0 otherwise */
+int sp_library_load_pct(sp_library_t *lib);
 /* Changes whenever the index, the current preset or the status change. */
 unsigned sp_library_rev(sp_library_t *lib);
 

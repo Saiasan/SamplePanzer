@@ -2,7 +2,7 @@
  *
  * Input: the fx slots of a loaded preset (sp_preset.h, owned by L1, ABI 1):
  * sp_preset_t.slots[0..nslots-1]. The chain resolves each slot to an effect
- * id, creates the effect when the public edition implements it, keeps the
+ * id, creates the effect when SamplePanzer implements it, keeps the
  * live parameter table (raw/128 with slew, _primitives.md section 7) and
  * runs the slots in order on an interleaved stereo float buffer.
  *
@@ -54,11 +54,13 @@ typedef struct {
     uint32_t mode;               /* slot mode word */
     int on;                      /* switch as loaded / set */
     int need_reset;              /* reset before the next processed block */
+    unsigned job;                /* effect being made elsewhere (sp_fx_chain_update), 0 = none */
     const sp_fx_vt *vt;          /* NULL unless the effect exists */
     void *st;                    /* effect state, NULL unless created */
     int nparams;
     sp_param_t prm[SP_FX_MAX_PARAMS];
     float raw[SP_FX_MAX_PARAMS]; /* last raw values (display) */
+    float mw[SP_FX_MAX_PARAMS];  /* mod wheel amounts, knob units (0 = none) */
     const char *label;           /* name, SP_FX_UNAVAILABLE_LABEL or "" */
 } sp_fx_inst_t;
 
@@ -66,6 +68,7 @@ typedef struct {
     float fs;
     float spb;                   /* samples per beat */
     int nslots;
+    float wheel;                 /* mod wheel cc1 / 127 - 1, -1 at rest */
     sp_fx_inst_t slot[SP_MAX_SLOTS];
 } sp_fx_chain_t;
 
@@ -74,6 +77,31 @@ void sp_fx_chain_init(sp_fx_chain_t *c, float fs);
 /* Replace the slots (frees the previous effects). Not real-time. Raw values
  * are applied without slew. Returns the number of active effects. */
 int sp_fx_chain_load(sp_fx_chain_t *c, const sp_fx_slot_t *slots, int nslots);
+/* Effect change while the chain plays: making an effect takes up to 16 ms, too
+ * long for a control call the audio may wait for. sp_fx_chain_update brings
+ * the slots to the given ones without making anything: a slot whose effect
+ * stays goes on playing, any other is described at once (displays) and passes
+ * the sound through until sp_fx_chain_adopt gives it the effect made by
+ * sp_fx_job_make on another thread. job[i].seq = 0: nothing to make. The
+ * effects taken out are in old[], for the caller to destroy. Returns the
+ * number of effects to make. */
+typedef struct {
+    unsigned seq;
+    const sp_fx_vt *vt;
+    float fs, spb;
+    uint32_t mode;
+    int nparams;
+    float p[SP_FX_MAX_PARAMS];
+} sp_fx_job_t;
+typedef struct {
+    const sp_fx_vt *vt;
+    void *st;
+} sp_fx_old_t;
+int sp_fx_chain_update(sp_fx_chain_t *c, const sp_fx_slot_t *slots, int nslots, unsigned *seq,
+                       sp_fx_job_t job[SP_MAX_SLOTS], sp_fx_old_t old[SP_MAX_SLOTS]);
+void *sp_fx_job_make(const sp_fx_job_t *j);
+/* Real-time. 1 = taken, 0 = the slot no longer waits for seq. */
+int sp_fx_chain_adopt(sp_fx_chain_t *c, int slot, unsigned seq, void *st, float spb);
 /* Free every effect; the chain becomes empty. */
 void sp_fx_chain_free(sp_fx_chain_t *c);
 /* New sample rate: setup + reset of every effect. Not real-time. */
@@ -82,6 +110,9 @@ void sp_fx_chain_set_rate(sp_fx_chain_t *c, float fs);
 void sp_fx_chain_set_bpm(sp_fx_chain_t *c, float bpm);
 /* Knob edit, raw 0..127.5; the value slews toward it. */
 void sp_fx_chain_set_param(sp_fx_chain_t *c, int slot, int idx, float raw);
+/* Mod wheel 0..127 (negative: none received, read as 0). Each knob with a
+ * mod wheel amount plays raw + mw (cc1 / 127 - 1), limited to 0..127.5. */
+void sp_fx_chain_set_wheel(sp_fx_chain_t *c, int cc1);
 /* Switch a slot on or off (an effect switched on starts from reset). */
 void sp_fx_chain_set_on(sp_fx_chain_t *c, int slot, int on);
 /* Clear the audio state of every effect (all notes off, transport). */

@@ -29,10 +29,6 @@ case "$(uname -s)" in
     ;;
 esac
 export SHADOW_SKIN_MPC_OS="${SHADOW_SKIN_MPC_OS:-2}"   # skin in MPC OS 2.x format, also read by 3.x
-# BUILD_EDITION=public builds the clean-room edition (vst_pub/, sources src_pub/ only).
-case "${BUILD_EDITION:-internal}" in
-  internal) cfg="$here/vst/vst.json" ;;
-  public) cfg="$here/vst_pub/vst.json" ;;
-  *) echo "BUILD_EDITION must be internal or public" >&2; exit 1 ;;
-esac
+cfg="$here/vst_pub/vst.json"
+[ -f "$here/vst/vst.json" ] && [ "${BUILD_EDITION:-}" != public ] && cfg="$here/vst/vst.json"
 exec bash "$MPC_VST/tools/build_port.sh" "$cfg" "${1:-all}"

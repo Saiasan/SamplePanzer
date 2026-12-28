@@ -1,4 +1,4 @@
-/* sp_fx_stereo_chorus.c - Stereo Chorus (effect id 0x4bb), public edition.
+/* sp_fx_stereo_chorus.c - Stereo Chorus (effect id 0x4bb).
  *
  * Clean-room: handoff/specs_pub/0x4bb_stereo_chorus.md only (recipe section 8).
  * One modulated delay voice per channel, sine LFO (unipolar, delay never
@@ -16,6 +16,9 @@ typedef struct {
     float fs;
     float depth;         /* samples */
     float rate;          /* 0.08*10^(2*raw1) */
+    float rate_k;        /* rate from the Rate knob */
+    float div;           /* ST3 tempo division in beats, 0 = none */
+    float spb;
     float dry;           /* 1 - raw2 */
     sp_modvoice_t v[2];
 } cho_t;
@@ -26,6 +29,12 @@ static const char *const k_unit[3] = {"%", "Hz", "%"};
 
 static void cho_mod(cho_t *c)
 {
+    if (c->div > 0.0f && c->spb > 0.0f) {   /* one cycle per division */
+        float r = c->fs / (c->spb * c->div);
+        c->rate = r < 0.08f ? 0.08f : r > 8.0f ? 8.0f : r;
+    } else {
+        c->rate = c->rate_k;
+    }
     sp_modvoice_set_mod(&c->v[0], SP_LFO_SINE, c->rate, c->depth);
     sp_modvoice_set_mod(&c->v[1], SP_LFO_SINE, c->rate, c->depth);
 }
@@ -44,7 +53,8 @@ static void *cho_create(void)
     cho_t *c = (cho_t *)calloc(1, sizeof *c);
     if (!c) return NULL;
     c->fs = 44100.0f;
-    c->rate = 0.8f;
+    c->rate = c->rate_k = 0.8f;
+    c->spb = 22050.0f;
     c->dry = 0.5f;
     cho_voices(c, c->fs);
     return c;
@@ -58,7 +68,7 @@ static void cho_destroy(void *st)
 static void cho_setup(void *st, float fs, uint32_t mode)
 {
     cho_t *c = (cho_t *)st;
-    (void)mode;                       /* .sth mode word not read */
+    c->div = sp_fx_div_beats(mode);
     c->fs = fs;
     cho_voices(c, fs);
     cho_mod(c);
@@ -75,9 +85,16 @@ static void cho_set_params(void *st, const float *p, uint32_t changed)
 {
     cho_t *c = (cho_t *)st;
     if (changed & 1u) c->depth = c->fs * p[0] * 0.006f;
-    if (changed & 2u) c->rate = (float)pow(10.0, 2.0 * p[1]) * 0.08f;
+    if (changed & 2u) c->rate_k = (float)pow(10.0, 2.0 * p[1]) * 0.08f;
     if (changed & 4u) c->dry = 1.0f - p[2];
     if (changed & 3u) cho_mod(c);
+}
+
+static void cho_set_tempo(void *st, float spb)
+{
+    cho_t *c = (cho_t *)st;
+    c->spb = spb;
+    if (c->div > 0.0f) cho_mod(c);
 }
 
 static void cho_process(void *st, float *lr, int frames)
@@ -111,5 +128,5 @@ static float cho_law(int idx, float p)
 const sp_fx_vt sp_fx_stereo_chorus = {
     0x4bb, "Stereo Chorus", 3, k_def, NULL, k_name, k_unit,
     cho_create, cho_destroy, cho_setup, cho_reset, cho_set_params,
-    NULL, cho_process, cho_law,
+    cho_set_tempo, cho_process, cho_law,
 };

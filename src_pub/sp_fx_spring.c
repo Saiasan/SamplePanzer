@@ -1,4 +1,4 @@
-/* sp_fx_spring.c - Spring Reverb (effect id 0x4e6), public edition.
+/* sp_fx_spring.c - Spring Reverb (effect id 0x4e6).
  *
  * Clean-room: handoff/specs_pub/0x4e6_spring.md (rewrite of 2026-11-26) only.
  * Mono reverb, two knobs (Time, Level):

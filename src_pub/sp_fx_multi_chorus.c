@@ -1,4 +1,4 @@
-/* sp_fx_multi_chorus.c - Multi Chorus (effect id 0x4c8), public edition.
+/* sp_fx_multi_chorus.c - Multi Chorus (effect id 0x4c8).
  *
  * Clean-room: handoff/specs_pub/0x4c8_multi_chorus.md only (recipe section 14).
  * Two delay voices (L, R), fixed 6 ms base, delay offset driven by LCG noise

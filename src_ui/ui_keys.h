@@ -1,7 +1,6 @@
-/* ui_keys.h - texts and key rules of the UI that both editions share.
+/* ui_keys.h - texts and key rules of the UI.
  *
- * The layout (vst/layout.conf) is the same for both editions, so the keys it
- * reads must answer with the same words in both. Only generic music terms
+ * Words that the keys read by layout.conf answer with. Only generic music terms
  * here; nothing taken from the original program.
  */
 #ifndef UI_KEYS_H
@@ -52,6 +51,16 @@ static inline int ui_fx_info(char *buf, int len, int has_effect, int available)
 {
     return snprintf(buf, len, "%s",
                     !has_effect ? "Empty slot: choose an effect" : !available ? "Not available in this edition" : "");
+}
+
+/* The same line for the effects that play impulse responses: state is
+ * fmt_st3_app_state(). 0 = nothing to say. */
+static inline int ui_fx_pak_info(char *buf, int len, int state)
+{
+    if (!state) return 0;
+    return snprintf(buf, (size_t)len, "%s", state == 1 ? "Copy SampleTank 3.vpa to your library"
+                                     : state == 3 ? "Some IRs need a newer SampleTank 3.app.pak"
+                                                       : "Copy SampleTank 3.app.pak next to the .vpa");
 }
 
 /* "fx_sync_display": "-" when the effect has no tempo. */
@@ -126,6 +135,31 @@ static inline int ui_vel_curve(int c, int v)
     for (k = first[c > 2 ? c - 1 : c];; k++)
         if (v <= seg[k][1]) { y = seg[k][2] + (seg[k][3] * (v - seg[k][0]) + seg[k][5]) / seg[k][4]; break; }
     return y < 1 ? 1 : y > 127 ? 127 : y;
+}
+
+/* One LFO 1 fade-in knob (0.2.9.2), key "lfo_delay": the Delay of ST2 and the
+ * Fade of ST3 are the same thing, so on an ST3 sound the knob is "lfo_fade". */
+static inline const char *ui_lfo_in_key(const char *key, int st3)
+{
+    if (!st3 || strncmp(key, "lfo_delay", 9)) return key;
+    return !key[9] ? "lfo_fade" : !strcmp(key + 9, "_display") ? "lfo_fade_display" : key;
+}
+
+/* MACRO knobs: 4 for SampleTank 2 (CC 12..15), 8 for SampleTank 3. */
+#define UI_MACROS 8
+
+/* "macro_a" .. "macro_h", with what follows in *suf; -1 else. */
+static inline int ui_macro_key(const char *key, const char **suf)
+{
+    if (strncmp(key, "macro_", 6) || key[6] < 'a' || key[6] >= 'a' + UI_MACROS) return -1;
+    *suf = key + 7;
+    return key[6] - 'a';
+}
+
+/* Value 0..1 of an ST3 macro: its own until the knob leaves its place. */
+static inline float ui_macro_val(int knob, float own)
+{
+    return knob == (int)(own * 127.0f + 0.5f) ? own : (float)knob / 127.0f;
 }
 
 /* Macro name and description: the sound's own words, else generic ones. */

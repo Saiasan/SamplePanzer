@@ -4,14 +4,51 @@ SamplePanzer is an instrument plugin for the Akai MPC in standalone mode
 (MPC OS 3.10.1 or later). It plays sound libraries in the SampleTank 2 format
 (`.sti`, `.sth`, `.stw`, `.stip` files), such as the SampleTank 2 libraries,
 Sonic Synth, Miroslav Philharmonik, OmniSynth 2 and others built in that format.
+It also plays:
 
-![SamplePanzer HOME page on an MPC, playing the Pan Flute test preset](art/screenshot_home.png)
+- SampleTank 3 instruments (`.st3i` with their `.pak` samples), with two files of
+  your own SampleTank 3 installation: see "SampleTank 3 files" below.
+- SoundFont 2 (`.sf2`) and SFZ (`.sfz`) files.
+
+![SamplePanzer HOME page on an MPC](art/screenshot_home.png)
+
+## Screenshots
+
+| | |
+|---|---|
+| ![SYNTH page](art/screenshot_synth.png)<br>SYNTH: pitch, filter, voice mode and glide | ![MACRO page](art/screenshot_macro.png)<br>MACRO: the eight macros of a sound, with what they do |
+| ![ENVELOPES page](art/screenshot_envelopes.png)<br>ENVELOPES: amplitude and modulation | ![FX page](art/screenshot_fx.png)<br>FX: five effects in a chain |
+| ![LFO page](art/screenshot_lfo.png)<br>LFO: two LFOs and what they move | ![VELOCITY page](art/screenshot_velocity.png)<br>VELOCITY: velocity amounts, key and velocity ranges |
+| ![SAVE page](art/screenshot_save.png)<br>SAVE: your own presets, typed on the touch screen | ![BROWSE page](art/screenshot_browse.png)<br>BROWSE: your libraries, their groups and sounds |
 
 ## No sounds included
 
 This plugin provides no sounds of its own, apart from two test presets. Its only
 purpose is to let the legitimate owners of sound libraries in this format use
 them on their standalone MPC. You need your own copy of the libraries.
+
+## SampleTank 3 files
+
+SampleTank 3 sounds and effects need two files that are part of SampleTank 3. They
+are not included here: copy them from your own installation into your library
+folder, side by side.
+
+| File | Needed for |
+|---|---|
+| `SampleTank 3.vpa` | every `.st3i` instrument, and the effects Black 76, White 2A, Model 670, Tape Echo, Small Phazer, Uni-V, Opto Tremolo, Rotary, ConvoRoom, Acoustic Resonance, and the amps |
+| `SampleTank 3.app.pak` | ConvoRoom, Acoustic Resonance and Rotary |
+
+- The third file of the installation, `SampleTank 3.pak`, is not needed: it only holds
+  the pictures of the program.
+- These effects work on any sound, SampleTank 2, SoundFont and SFZ included. The other
+  SampleTank 3 effects need no file.
+- Checked with SampleTank 3.3, 3.5.1, 3.6.5, 3.6.6, 3.7.1, 3.7.2 and 3.7.3. The `.app.pak`
+  of 3.3 and 3.5.1 lacks four rooms of ConvoRoom (Church, Concert Hall, Studio, Theater)
+  and three choices of Acoustic Resonance (Art Deco, Brandenburg, Philharmonik): use the
+  one of 3.6.5 or later to have them all.
+
+One SampleTank 2 effect, CSReverb, is not available: a preset that
+uses it plays without it.
 
 ## Test presets
 
@@ -29,10 +66,16 @@ libraries named above. SampleTank and all library, instrument and program names
 are trademarks or property of their respective owners and are used here only to
 describe compatibility.
 
-SamplePanzer is a clean-room reimplementation: the file format and the sound
-processing were rebuilt from documentation of observed behaviour and bench
-measurements. It contains no code, data or assets belonging to IK Multimedia or
-to the library publishers.
+## Purpose and origin
+
+No version of SampleTank exists for the standalone MPC. SamplePanzer was written for
+interoperability, so that people who own these libraries can play them there. Please
+use it only with a copy of SampleTank and with libraries that you own.
+
+It is an independent reimplementation, written after studying the original program and
+its file formats. It contains no program code, key, sample, preset or graphics from IK
+Multimedia or from the library publishers. SampleTank 3 files are read with your own copy
+of SampleTank 3, and no decrypted file is written.
 
 ## Install on the MPC
 
@@ -49,7 +92,7 @@ to the library publishers.
 Docker (gcc:12) and a copy of `mpc-vst-plugins` are required; copy
 `local.env.example` to `local.env` and set the paths, then:
 
-    BUILD_EDITION=public ./build.sh
+    ./build.sh
     bash tools/release_public.sh <version>
 
 `bash tools/test_port_pub.sh` runs the off-device tests.
@@ -58,7 +101,8 @@ Docker (gcc:12) and a copy of `mpc-vst-plugins` are required; copy
 
 SamplePanzer is free software, released under the GNU General Public License,
 version 3 or (at your option) any later version: see `LICENSE`.
-The plugin binaries also include the `mpc-vst-plugins` wrapper (MIT License).
+The plugin binaries also include the `mpc-vst-plugins` wrapper (MIT License, see
+`NOTICE`).
 The test presets keep the GeneralUser GS license (see above).
 The home picture (`art/home_painted.jpg`) is AI-generated. Fonts: Titillium Web,
 SIL Open Font License (`vst_pub/fonts/OFL.txt`).

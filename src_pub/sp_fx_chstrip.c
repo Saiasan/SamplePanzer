@@ -1,4 +1,4 @@
-/* sp_fx_chstrip.c - Channel Strip (effect id 0x4c7), public edition.
+/* sp_fx_chstrip.c - Channel Strip (effect id 0x4c7).
  *
  * Clean-room: handoff/specs_pub/0x4c7_channel_strip.md.
  * Chain: feed-forward compressor (if Comp > 0) -> 70 Hz / 10 kHz shelves

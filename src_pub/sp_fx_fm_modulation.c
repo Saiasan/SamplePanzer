@@ -1,4 +1,4 @@
-/* sp_fx_fm_modulation.c - FM Modulation (effect id 0x4bd), public edition.
+/* sp_fx_fm_modulation.c - FM Modulation (effect id 0x4bd).
  *
  * Clean-room: handoff/specs_pub/0x4bd_fm_modulation.md only (recipe section 15).
  * Phase modulation of an internal sine carrier by the input:

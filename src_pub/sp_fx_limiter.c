@@ -1,4 +1,4 @@
-/* sp_fx_limiter.c - Multiband Limiter (effect id 0x4e9), public edition.
+/* sp_fx_limiter.c - Multiband Limiter (effect id 0x4e9).
  *
  * Clean-room: handoff/specs_pub/0x4e9_limiter.md, section 14 (verified
  * corrections; it replaces sections 1, 5, 6, 7, 8 and anomaly 1).

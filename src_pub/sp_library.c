@@ -14,6 +14,10 @@
 #include "sp_library.h"
 #include "sp_load_formats.h"
 #include "sp_delta.h"
+#include "ui_pnz.h"
+#include "fmt_engine.h"
+#include "fmt_region.h"
+#include "ui_walkpct.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -26,6 +30,17 @@
 #include <time.h>
 #include <limits.h>
 #include <unistd.h>
+
+/* SF2 / SFZ sounds (src_fmt): voices, decoded-sample budget above which a
+ * sound streams from disk, period of the stream thread */
+#ifndef SP_FMT_VOICES
+#define SP_FMT_VOICES   64
+#endif
+#ifndef SP_FMT_RAM_MAX
+#define SP_FMT_RAM_MAX  ((size_t)128 << 20)
+#endif
+#define SP_FMT_PERIOD_MS 2
+#define SP_FMT_RATE     44100.0f
 
 /* ---- process-wide delta lock and one-time table preparation ----------- */
 
@@ -206,6 +221,12 @@ void sp_preset_free(sp_preset_t *p)
     free(p->fxrec);
     free(p->layers);
     free(p->stip_param);
+    if (p->fmt && p->fmt_free)
+        p->fmt_free(p->fmt, p->fmt_inst);
+    p->fmt = p->fmt_inst = NULL;
+    p->fmt_free = NULL;
+    free(p->fmt_base);
+    p->fmt_base = NULL;
     if (p->voice_data && p->voice_data_free)
         p->voice_data_free(p->voice_data);
     p->voice_data = NULL;
@@ -241,6 +262,7 @@ struct sp_library {
     char            cat[SP_LIB_MAX_CATS][SP_NAME_MAX];
     int             ncat;
     int             scan_done;         /* atomic */
+    int             scan_pct;          /* share of the folder walk done, 0..99 (atomic, 0.2.5) */
     int             nskipped;          /* .ikmp / .stv seen */
 
     /* requests (mx) */
@@ -250,6 +272,7 @@ struct sp_library {
     int             cur_entry;
     char            status[128];
     unsigned        rev;               /* atomic */
+    int             load_pct;          /* atomic: samples read by load_fmt, 0..100, 0 outside it */
 
     /* presets */
     node_t         *current;           /* atomic pointer */
@@ -259,6 +282,14 @@ struct sp_library {
     /* prepare hook (mx), run in the loader thread before publication */
     void          (*prep)(void *ctx, sp_preset_t *p);
     void           *prep_ctx;
+
+    /* stream thread of the SF2 / SFZ sounds played from disk, started by
+     * the loader with the first one. smx guards the retired list against
+     * gc while it streams the current and retired nodes. */
+    pthread_t       sth;
+    int             sth_ok;
+    int             squit;             /* atomic */
+    pthread_mutex_t smx;
 };
 
 static void bump(sp_library_t *l) { __atomic_add_fetch(&l->rev, 1, __ATOMIC_SEQ_CST); }
@@ -293,6 +324,7 @@ typedef struct {
     sp_lib_entry_t *v;
     int n, cap;
     char catname[SP_NAME_MAX];
+    int *pct;                  /* NULL: no progress */
 } scan_t;
 
 static void add_entry(sp_library_t *l, scan_t *s, const char *path, const char *name,
@@ -320,6 +352,8 @@ static void add_entry(sp_library_t *l, scan_t *s, const char *path, const char *
     if (kind == SP_ENTRY_INSTRUMENT) {
         if (sp_sth_ids(path, e->id) != 0)
             return;                     /* not a readable .sth: skip */
+    } else if (kind == SP_ENTRY_USER || kind == SP_ENTRY_FMT) {
+        ;                               /* user: source linked in scan_index */
     } else if (sp_stip_ids(path, e->id) != 0) {
         e->missing = 1;                 /* unreadable .stip: shown, not loadable */
     }
@@ -327,13 +361,49 @@ static void add_entry(sp_library_t *l, scan_t *s, const char *path, const char *
     s->n++;
 }
 
+/* a .sfz or .st3i: one sound; a .sf2: one sound per preset ("file.sf2#index") */
+static void add_fmt(sp_library_t *l, scan_t *s, const char *path, const char *name)
+{
+    fmt_sf2_preset_t *pr = NULL;
+    char p2[SP_PATH_MAX];
+    int n = 0, i;
+    if (has_ext(name, ".sfz") || has_ext(name, ".st3i")) {
+        add_entry(l, s, path, name, SP_ENTRY_FMT);
+        return;
+    }
+    if (fmt_sf2_presets(path, &pr, &n) != FMT_OK)
+        return;
+    for (i = 0; i < n && s->n < SP_LIB_MAX_ENTRIES; i++) {
+        int k = s->n;
+        if ((size_t)snprintf(p2, sizeof p2, "%s#%d", path, pr[i].index) >= sizeof p2)
+            continue;
+        add_entry(l, s, p2, name, SP_ENTRY_FMT);
+        if (s->n == k)
+            continue;
+        if (pr[i].name[0])
+            snprintf(s->v[k].name, sizeof s->v[k].name, "%s", pr[i].name);
+        s->v[k].id[0] = (uint32_t)pr[i].bank;
+        s->v[k].id[1] = (uint32_t)pr[i].program;
+    }
+    free(pr);
+}
+
+static void walk_r(sp_library_t *l, scan_t *s, const char *dir, const char *dname, int depth, float lo, float hi);
+
 static void walk(sp_library_t *l, scan_t *s, const char *dir, const char *dname, int depth)
+{
+    walk_r(l, s, dir, dname, depth, 0.0f, 1.0f);
+}
+
+static void walk_r(sp_library_t *l, scan_t *s, const char *dir, const char *dname, int depth, float lo, float hi)
 {
     DIR *d;
     struct dirent *de;
     char path[SP_PATH_MAX], saved[SP_NAME_MAX];
+    ui_walkpct_t wp;
     if (depth > SP_LIB_MAX_DEPTH || __atomic_load_n(&l->quit, __ATOMIC_RELAXED))
         return;
+    ui_walkpct_begin(&wp, dir, s->pct ? depth : SP_LIB_MAX_DEPTH + 1, lo, hi);
     d = opendir(dir);
     if (!d)
         return;
@@ -345,19 +415,27 @@ static void walk(sp_library_t *l, scan_t *s, const char *dir, const char *dname,
             continue;
         if ((size_t)snprintf(path, sizeof path, "%s/%s", dir, de->d_name) >= sizeof path)
             continue;
-        if (stat(path, &st) != 0)
+        if (stat(path, &st) != 0) {
+            ui_walkpct_next(&wp, s->pct);
             continue;
+        }
         if (S_ISDIR(st.st_mode)) {
-            walk(l, s, path, de->d_name, depth + 1);
+            walk_r(l, s, path, de->d_name, depth + 1, wp.n ? ui_walkpct_lo(&wp) : lo, wp.n ? ui_walkpct_hi(&wp) : hi);
             snprintf(s->catname, sizeof s->catname, "%s", dname);
         } else if (S_ISREG(st.st_mode)) {
             if (has_ext(de->d_name, ".sth"))
                 add_entry(l, s, path, de->d_name, SP_ENTRY_INSTRUMENT);
             else if (has_ext(de->d_name, ".stip"))
                 add_entry(l, s, path, de->d_name, SP_ENTRY_PRESET);
+            else if (has_ext(de->d_name, UI_PNZ_EXT))
+                add_entry(l, s, path, de->d_name, SP_ENTRY_USER);
+            else if (has_ext(de->d_name, ".sfz") || has_ext(de->d_name, ".sf2") ||
+                     has_ext(de->d_name, ".st3i"))
+                add_fmt(l, s, path, de->d_name);
             else if (has_ext(de->d_name, ".ikmp") || has_ext(de->d_name, ".stv"))
                 l->nskipped++;          /* combi / legacy: out of scope */
         }
+        ui_walkpct_next(&wp, s->pct);
     }
     closedir(d);
     memcpy(s->catname, saved, sizeof saved);
@@ -369,6 +447,16 @@ static int cmp_entry(const void *a, const void *b)
     int c = x->category - y->category;
     if (c)
         return c;
+    if (x->kind == SP_ENTRY_FMT && y->kind == SP_ENTRY_FMT) {
+        /* presets of one .sf2: bank, then program */
+        const char *hx = strrchr(x->path, '#'), *hy = strrchr(y->path, '#');
+        if (hx && hy && hx - x->path == hy - y->path && !strncmp(x->path, y->path, (size_t)(hx - x->path))) {
+            if (x->id[0] != y->id[0])
+                return x->id[0] < y->id[0] ? -1 : 1;
+            if (x->id[1] != y->id[1])
+                return x->id[1] < y->id[1] ? -1 : 1;
+        }
+    }
     c = strcasecmp(x->name, y->name);
     if (c)
         return c;
@@ -382,7 +470,7 @@ static int cmp_str(const void *a, const void *b)
 
 /* ---- preset list file ---------------------------------------------- */
 
-#define LIST_MAGIC "SPLIST 1\t"
+#define LIST_MAGIC "SPLIST 2\t"   /* 2: SF2 / SFZ entries (kind 3) */
 
 static int plain(const char *s) { return !strpbrk(s, "\t\r\n"); }
 
@@ -490,7 +578,8 @@ static int list_load(sp_library_t *l, const char *file)
         e.category = atoi(v[2]);
         e.id[0] = (uint32_t)strtoul(v[3], NULL, 10);
         e.id[1] = (uint32_t)strtoul(v[4], NULL, 10);
-        if ((e.kind != SP_ENTRY_INSTRUMENT && e.kind != SP_ENTRY_PRESET) || e.category < 0 ||
+        if ((e.kind != SP_ENTRY_INSTRUMENT && e.kind != SP_ENTRY_PRESET && e.kind != SP_ENTRY_USER &&
+             e.kind != SP_ENTRY_FMT) || e.category < 0 ||
             e.category >= ncat || nent >= SP_LIB_MAX_ENTRIES) { bad = 1; break; }
         if (nent == cap) {
             int nc = cap ? cap * 2 : 256;
@@ -516,26 +605,118 @@ static int list_load(sp_library_t *l, const char *file)
 }
 
 static void scan_index(sp_library_t *l);
+static int user_rescan(sp_library_t *l, const char *file);
 
 static void build_index(sp_library_t *l)
 {
     char file[PATH_MAX];
     int lf = list_path(l, file, sizeof file);
     if (lf && l->list_mode == 1 && list_load(l, file)) return;
+    if (lf && l->list_mode == 3 && user_rescan(l, file)) {
+        if (!__atomic_load_n(&l->quit, __ATOMIC_RELAXED)) list_save(l, file);
+        return;
+    }
     scan_index(l);
     if (lf && !__atomic_load_n(&l->quit, __ATOMIC_RELAXED)) list_save(l, file);
 }
 
+/* A .pnz: its source is src_path under the root, else a sound file of the
+ * same name (and size when known) anywhere in the library. */
+static void link_user(sp_library_t *l, scan_t *s, int i)
+{
+    ui_pnz_head_t h;
+    char abs[SP_PATH_MAX];
+    const char *b;
+    int j, k = -1;
+    s->v[i].missing = 1;
+    if (ui_pnz_read(s->v[i].path, &h, NULL) != 0 || !h.src_path[0])
+        return;
+    if ((size_t)(h.src_path[0] == '/' ? snprintf(abs, sizeof abs, "%s", h.src_path)
+                                      : snprintf(abs, sizeof abs, "%s/%s", l->root, h.src_path)) < sizeof abs)
+        for (j = 0; j < s->n && k < 0; j++)
+            if (s->v[j].kind != SP_ENTRY_USER && !strcmp(s->v[j].path, abs)) k = j;
+    b = strrchr(h.src_path, '/');
+    b = b ? b + 1 : h.src_path;
+    for (j = 0; j < s->n && k < 0; j++) {
+        const char *p = s->v[j].path, *q = strrchr(p, '/');
+        q = q ? q + 1 : p;
+        if (s->v[j].kind == SP_ENTRY_USER || strcasecmp(q, b)) continue;
+        if (h.src_size >= 0 && ui_pnz_file_size(p) != h.src_size) continue;
+        k = j;
+    }
+    if (k < 0)
+        return;
+    snprintf(s->v[i].sth_path, SP_PATH_MAX, "%s", s->v[k].path);
+    s->v[i].missing = 0;
+}
+
+static void index_finish(sp_library_t *l, scan_t *sp);
+
 static void scan_index(sp_library_t *l)
 {
     scan_t s;
-    int i, j, nnames = 0;
-    const char **names;
-
     memset(&s, 0, sizeof s);
     snprintf(s.catname, sizeof s.catname, "%s", "Library");
+    s.pct = &l->scan_pct;
     if (l->root[0])
         walk(l, &s, l->root, "Library", 0);
+    index_finish(l, &s);
+}
+
+/* list mode 3 (after IMPORT or SAVE): the list file gives everything but the
+ * user bank "<root>/User", which is walked again; then categories, links and
+ * order as after a full walk. 0 when there is no usable list (full walk). */
+static int user_rescan(sp_library_t *l, const char *file)
+{
+    char udir[SP_PATH_MAX], uname[SP_NAME_MAX];
+    DIR *d;
+    struct dirent *de;
+    scan_t s;
+    size_t pl;
+    int i, m = 0;
+    if (!l->root[0] || !list_load(l, file)) return 0;
+    memset(&s, 0, sizeof s);
+    s.v = l->ent;
+    s.n = s.cap = l->nent;
+    l->ent = NULL;
+    l->nent = 0;
+    /* the folder as the full walk names it (FAT/exFAT: any case) */
+    snprintf(uname, sizeof uname, "%s", UI_PNZ_DIR);
+    if ((d = opendir(l->root)) != NULL) {
+        while ((de = readdir(d)) != NULL)
+            if (!strcasecmp(de->d_name, UI_PNZ_DIR)) {
+                snprintf(uname, sizeof uname, "%s", de->d_name);
+                break;
+            }
+        closedir(d);
+    }
+    if ((size_t)snprintf(udir, sizeof udir, "%s/%s", l->root, uname) >= sizeof udir) {
+        free(s.v);
+        return 0;
+    }
+    pl = strlen(udir);
+    for (i = 0; i < s.n; i++) {
+        sp_lib_entry_t *e = &s.v[i];
+        if (!strncasecmp(e->path, udir, pl) && e->path[pl] == '/') continue;
+        /* back to the walk state: sth_path = folder name; an unreadable
+         * .stip stays missing, the links are made again */
+        snprintf(e->sth_path, sizeof e->sth_path, "%s",
+                 e->category >= 0 && e->category < l->ncat ? l->cat[e->category] : "Other");
+        if (e->kind != SP_ENTRY_PRESET) e->missing = 0;
+        if (m != i) s.v[m] = *e;
+        m++;
+    }
+    s.n = m;
+    walk(l, &s, udir, uname, 1);   /* = the walk(root, "Library", 0) step into User */
+    index_finish(l, &s);
+    return 1;
+}
+
+static void index_finish(sp_library_t *l, scan_t *sp)
+{
+    scan_t s = *sp;
+    int i, j, nnames = 0;
+    const char **names;
 
     /* categories = distinct parent folders, sorted; the last one collects
      * the overflow */
@@ -569,8 +750,12 @@ static void scan_index(sp_library_t *l)
 
     /* link presets to instruments by id pair */
     for (i = 0; i < s.n; i++) {
-        if (s.v[i].kind == SP_ENTRY_INSTRUMENT) {
+        if (s.v[i].kind == SP_ENTRY_INSTRUMENT || s.v[i].kind == SP_ENTRY_FMT) {
             snprintf(s.v[i].sth_path, SP_PATH_MAX, "%s", s.v[i].path);
+            continue;
+        }
+        if (s.v[i].kind == SP_ENTRY_USER) {
+            link_user(l, &s, i);
             continue;
         }
         if (s.v[i].missing)
@@ -617,6 +802,104 @@ static void parent_name(const char *p, char *out, size_t n)
     snprintf(out, n, "%.*s", (int)(e - b), b);
 }
 
+int sp_library_fmt_file(const char *path, char *out, size_t len)
+{
+    const char *h = strrchr(path, '#');
+    size_t k;
+    if (h && h - path > 4 && !strncasecmp(h - 4, ".sf2", 4) && h[1] >= '0' && h[1] <= '9') {
+        k = (size_t)(h - path);
+        if (k >= len)
+            return -2;
+        memcpy(out, path, k);
+        out[k] = 0;
+        return atoi(h + 1);
+    }
+    if (!has_ext(path, ".sfz") && !has_ext(path, ".sf2") && !has_ext(path, ".st3i"))
+        return -2;
+    snprintf(out, len, "%s", path);
+    return has_ext(path, ".sf2") ? 0 : -1;
+}
+
+static void fmt_release(void *fmt, void *inst)
+{
+    fmt_engine_destroy(fmt);
+    if (inst) {
+        fmt_inst_free(inst);
+        free(inst);
+    }
+}
+
+/* SF2 / SFZ / ST3 sound: regions read, samples decoded (or streamed above
+ * the budget) by the region engine; no zones, no effect records. An ST3
+ * instrument also brings its insert effects (those shared with SampleTank 2,
+ * already in the knob layout of the chain). */
+static node_t *load_fmt(sp_library_t *l, node_t *nd, const char *path)
+{
+    sp_preset_t *p = &nd->p;
+    char file[SP_PATH_MAX], rep[256];
+    fmt_inst_t *in;
+    fmt_engine_t *fe;
+    int idx = sp_library_fmt_file(path, file, sizeof file), rc, i;
+
+    snprintf(p->stip_path, sizeof p->stip_path, "%s", path);
+    snprintf(p->sth_path, sizeof p->sth_path, "%s", path);
+    for (i = 0; i < l->nent; i++)       /* index name (the .sf2 preset name) */
+        if (l->ent[i].kind == SP_ENTRY_FMT && !strcmp(l->ent[i].path, path)) {
+            snprintf(p->name, sizeof p->name, "%s", l->ent[i].name);
+            break;
+        }
+    parent_name(file, p->category, sizeof p->category);
+    if (!(in = malloc(sizeof *in))) {
+        p->error = SP_ERR_NOMEM;
+        goto fail;
+    }
+    fmt_inst_init(in);
+    rc = idx >= 0 ? fmt_sf2_load(in, file, idx)
+       : has_ext(file, ".st3i") ? fmt_st3_load(in, file) : fmt_sfz_load(in, file);
+    fe = rc == FMT_OK ? fmt_engine_create(SP_FMT_RATE, SP_FMT_VOICES) : NULL;
+    if (rc == FMT_OK && !fe)
+        rc = FMT_ERR_MEM;
+    if (rc == FMT_OK) {
+        fmt_engine_set_progress(fe, &l->load_pct);
+        rc = fmt_engine_load(fe, in, SP_FMT_RAM_MAX, rep, sizeof rep);
+        fmt_engine_set_progress(fe, NULL);
+        __atomic_store_n(&l->load_pct, 0, __ATOMIC_RELAXED);
+    }
+    if (rc != FMT_OK) {
+        fmt_release(fe, in);
+        p->error = rc == FMT_ERR_MEM ? SP_ERR_NOMEM : access(file, R_OK) ? SP_ERR_NOFILE : SP_ERR_BADMAGIC;
+        goto fail;
+    }
+    for (i = 0; i < in->nfx && i < SP_MAX_SLOTS; i++) {
+        sp_fx_slot_t *o = &p->slots[i];
+        int j;
+        memset(o, 0, sizeof *o);
+        o->present = in->fx[i].id && in->fx[i].on;
+        o->effect_id = in->fx[i].id ? in->fx[i].id : SP_FX_ID_EMPTY;
+        o->mode = in->fx[i].mode;
+        o->reg_type = -1;
+        o->nraw = SP_SLOT_KNOBS;
+        for (j = 0; j < SP_SLOT_KNOBS; j++) o->raw[j] = in->fx[i].raw[j];
+        o->source = in->fx[i].id ? SP_SLOT_SRC_STH : SP_SLOT_SRC_NONE;
+        o->mw_id = o->effect_id;
+        for (j = 0; j < SP_SLOT_KNOBS && j < FMT_FX_KNOBS; j++) o->mw[j] = in->fx[i].mw[j];
+    }
+    if (in->nfx) p->nslots = in->nfx < SP_MAX_SLOTS ? in->nfx : SP_MAX_SLOTS;
+    p->loop_bpm = in->loop_bpm;   /* ST3 loop tempo (file name), 0 for SF2 / SFZ */
+    p->fmt = fe;
+    p->fmt_inst = in;
+    p->fmt_free = fmt_release;
+    p->fmt_base = malloc(sizeof(fmt_base_t));
+    if (p->fmt_base) fmt_engine_base(fe, (fmt_base_t *)p->fmt_base);
+    p->error = SP_ERR_NONE;
+    p->state = SP_PRESET_READY;
+    return nd;
+fail:
+    sp_preset_free(p);
+    p->state = SP_PRESET_FAILED;
+    return nd;
+}
+
 static node_t *load_one(sp_library_t *l, const char *path, const char *sth_hint)
 {
     node_t *nd = calloc(1, sizeof *nd);
@@ -633,6 +916,11 @@ static node_t *load_one(sp_library_t *l, const char *path, const char *sth_hint)
     p->state = SP_PRESET_LOADING;
     stem_of(base_name(path), p->name, sizeof p->name);
     parent_name(path, p->category, sizeof p->category);
+    {
+        char f[SP_PATH_MAX];
+        if (sp_library_fmt_file(path, f, sizeof f) != -2)
+            return load_fmt(l, nd, path);
+    }
 
     if (is_stip) {
         snprintf(p->stip_path, sizeof p->stip_path, "%s", path);
@@ -711,11 +999,33 @@ fail:
     return nd;
 }
 
+/* Stream thread: feeds the SF2 / SFZ sounds played from disk (current and
+ * retired nodes; retired notes may still ring in the audio thread). */
+static void *stream_main(void *arg)
+{
+    sp_library_t *l = arg;
+    while (!__atomic_load_n(&l->squit, __ATOMIC_SEQ_CST)) {
+        struct timespec ts = {0, SP_FMT_PERIOD_MS * 1000000L};
+        node_t *n;
+        pthread_mutex_lock(&l->smx);
+        n = __atomic_load_n(&l->current, __ATOMIC_SEQ_CST);
+        if (n && n->p.fmt && fmt_engine_streaming(n->p.fmt))
+            fmt_engine_stream(n->p.fmt);
+        for (n = l->retired; n; n = n->next)
+            if (n->p.fmt && fmt_engine_streaming(n->p.fmt))
+                fmt_engine_stream(n->p.fmt);
+        pthread_mutex_unlock(&l->smx);
+        nanosleep(&ts, NULL);
+    }
+    return NULL;
+}
+
 static void gc(sp_library_t *l)
 {
     node_t **pp = &l->retired;
     if (__atomic_load_n(&l->acquiring, __ATOMIC_SEQ_CST))
         return;
+    pthread_mutex_lock(&l->smx);
     while (*pp) {
         node_t *n = *pp;
         if (__atomic_load_n(&n->ref, __ATOMIC_SEQ_CST) == 0) {
@@ -726,15 +1036,21 @@ static void gc(sp_library_t *l)
             pp = &n->next;
         }
     }
+    pthread_mutex_unlock(&l->smx);
 }
 
 static void publish(sp_library_t *l, node_t *nd)
 {
-    node_t *old = __atomic_exchange_n(&l->current, nd, __ATOMIC_SEQ_CST);
+    node_t *old;
+    if (nd && nd->p.fmt && fmt_engine_streaming(nd->p.fmt) && !l->sth_ok)
+        l->sth_ok = pthread_create(&l->sth, NULL, stream_main, l) == 0;
+    pthread_mutex_lock(&l->smx);
+    old = __atomic_exchange_n(&l->current, nd, __ATOMIC_SEQ_CST);
     if (old) {
         old->next = l->retired;
         l->retired = old;
     }
+    pthread_mutex_unlock(&l->smx);
     gc(l);
 }
 
@@ -794,13 +1110,26 @@ static void *loader_main(void *arg)
         if (ent >= 0 && ent < l->nent) {
             snprintf(path, sizeof path, "%s", l->ent[ent].path);
             snprintf(sth, sizeof sth, "%s", l->ent[ent].sth_path);
+            if (l->ent[ent].kind == SP_ENTRY_USER) {
+                /* a .pnz plays its source sound (sth_path = source path) */
+                int j, src = -1;
+                for (j = 0; j < l->nent && src < 0; j++)
+                    if (l->ent[j].kind != SP_ENTRY_USER && !strcmp(l->ent[j].path, sth)) src = j;
+                path[0] = sth[0] = 0;
+                if (src >= 0 && !l->ent[ent].missing) {
+                    snprintf(path, sizeof path, "%s", l->ent[src].path);
+                    snprintf(sth, sizeof sth, "%s", l->ent[src].sth_path);
+                }
+            }
         } else if (ent >= 0) {
             path[0] = 0;
         }
         nd = path[0] ? load_one(l, path, sth) : NULL;
 
         if (nd && nd->p.state == SP_PRESET_READY) {
-            if (nd->p.nzone_muted)
+            if (nd->p.fmt && fmt_engine_streaming(nd->p.fmt))
+                snprintf(st, sizeof st, "%s: played from disk", nd->p.name);
+            else if (nd->p.nzone_muted)
                 snprintf(st, sizeof st, "%s: %d zone(s) muted, unknown codes", nd->p.name,
                          nd->p.nzone_muted);
             else if (nd->p.error == SP_ERR_NOSTW)
@@ -819,6 +1148,7 @@ static void *loader_main(void *arg)
                      err == SP_ERR_TRUNC ? "file truncated" :
                      err == SP_ERR_NOMEM ? "out of memory" : "file not found");
             free(nd);                   /* failed preset holds no memory */
+            nd = NULL;
         }
         pthread_mutex_lock(&l->mx);
         snprintf(l->status, sizeof l->status, "%s", st);
@@ -855,6 +1185,7 @@ sp_library_t *sp_library_open_list(const char *root, const char *cache_dir, int 
     l->req_entry = -1;
     snprintf(l->status, sizeof l->status, "%s", "starting...");
     pthread_mutex_init(&l->mx, NULL);
+    pthread_mutex_init(&l->smx, NULL);
     pthread_cond_init(&l->cv, NULL);
     l->th_ok = pthread_create(&l->th, NULL, loader_main, l) == 0;
     if (!l->th_ok)
@@ -878,11 +1209,14 @@ void sp_library_close(sp_library_t *l)
     if (!l)
         return;
     pthread_mutex_lock(&l->mx);
-    l->quit = 1;
+    __atomic_store_n(&l->quit, 1, __ATOMIC_RELAXED);
     pthread_cond_signal(&l->cv);
     pthread_mutex_unlock(&l->mx);
     if (l->th_ok)
         pthread_join(l->th, NULL);
+    __atomic_store_n(&l->squit, 1, __ATOMIC_SEQ_CST);
+    if (l->sth_ok)
+        pthread_join(l->sth, NULL);
     n = l->current;
     if (n) {
         n->next = l->retired;
@@ -895,6 +1229,7 @@ void sp_library_close(sp_library_t *l)
     }
     free(l->ent);
     pthread_cond_destroy(&l->cv);
+    pthread_mutex_destroy(&l->smx);
     pthread_mutex_destroy(&l->mx);
     free(l);
 }
@@ -902,6 +1237,11 @@ void sp_library_close(sp_library_t *l)
 int sp_library_scan_done(sp_library_t *l)
 {
     return l && __atomic_load_n(&l->scan_done, __ATOMIC_SEQ_CST);
+}
+
+int sp_library_scan_pct(sp_library_t *l)
+{
+    return l ? __atomic_load_n(&l->scan_pct, __ATOMIC_RELAXED) : 0;
 }
 
 int sp_library_count(sp_library_t *l)
@@ -1020,6 +1360,11 @@ void sp_library_status(sp_library_t *l, char *buf, size_t n)
     pthread_mutex_lock(&l->mx);
     snprintf(buf, n, "%s", l->status);
     pthread_mutex_unlock(&l->mx);
+}
+
+int sp_library_load_pct(sp_library_t *l)
+{
+    return l ? __atomic_load_n(&l->load_pct, __ATOMIC_RELAXED) : 0;
 }
 
 unsigned sp_library_rev(sp_library_t *l)

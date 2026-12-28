@@ -10,6 +10,8 @@
 #endif
 
 #include "sp_fx_chain.h"
+#include "ui_fxsync.h"
+#include "ui_finite.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -54,6 +56,30 @@ static const sp_fx_reg_t k_reg[] = {
     {0x4ed, "Phaser", NULL},
     {0x4ee, "Crusher", NULL},
     {0x4ef, "CSR Plate", NULL},
+    {0x4f3, "Amp+Cab Eco", NULL},
+    {0x4f6, "Rotary", NULL},
+    {0x4f7, "American Vintage T", NULL},
+    {0x4f8, "British Tube Lead", NULL},
+    {0x4f9, "Modern Tube Lead", NULL},
+    {0x4fa, "Jazz Amp 120", NULL},
+    {0x4fb, "SVT Classic", NULL},
+    {0x4fc, "Chorus C1", NULL},
+    {0x4fd, "Opto Tremolo", NULL},
+    {0x4fe, "Uni-V", NULL},
+    {0x4ff, "Small Phazer", NULL},
+    {0x500, "Electric Flanger", NULL},
+    {0x501, "Overscream", NULL},
+    {0x502, "Black 76", NULL},
+    {0x503, "White 2A", NULL},
+    {0x504, "Model 670", NULL},
+    {0x505, "Vintage EQ-1A", NULL},
+    {0x506, "Tape Echo", NULL},
+    {0x507, "Hall Reverb", NULL},
+    {0x508, "Plate Reverb", NULL},
+    {0x509, "ConvoRoom", NULL},
+    {0x50a, "Acoustic Resonance", NULL},
+    {0x50b, "Stereo Imager", NULL},
+    {0x4f5, "Piano Lid", NULL},
 #ifdef SP_FX_TEST_EXTRA_REG
     SP_FX_TEST_EXTRA_REG   /* unit tests only: extra entries */
 #endif
@@ -178,20 +204,34 @@ static void inst_push_all(sp_fx_inst_t *in)
  * (specs_pub/_primitives.md 7.4). */
 static float slot_spb(const sp_fx_chain_t *c, const sp_fx_inst_t *in)
 {
-    return (in->mode & 1u) ? c->spb : sp_samples_per_beat(c->fs, 120.0f);
+    return (ui_fxsync_dsp(in->mode) & 1u) ? c->spb : sp_samples_per_beat(c->fs, 120.0f);
 }
 
 static void inst_setup(sp_fx_chain_t *c, sp_fx_inst_t *in)
 {
     if (!in->st) return;
-    if (in->vt->setup) in->vt->setup(in->st, c->fs, in->mode);
+    if (in->vt->setup) in->vt->setup(in->st, c->fs, ui_fxsync_dsp(in->mode));
     if (in->vt->set_tempo) in->vt->set_tempo(in->st, slot_spb(c, in));
     if (in->vt->reset) in->vt->reset(in->st);
     inst_push_all(in);
     in->need_reset = 0;
 }
 
-static void inst_load(sp_fx_chain_t *c, sp_fx_inst_t *in, const sp_fx_slot_t *s, int index)
+/* Knob value played: the raw value plus the mod wheel term, or the value of
+ * the division the user gave to a rate (ui_fxsync.h, 0.2.9). */
+static float wheel_raw(const sp_fx_chain_t *c, const sp_fx_inst_t *in, int i)
+{
+    float r = in->raw[i];
+    if ((in->mode & UI_FXS_USER) && (in->mode & 1u) && ui_fxsync_knob(in->id, i))
+        return ui_fxsync_raw(in->id, in->mode, i, in->raw, c->spb > 0.0f ? c->fs * 60.0f / c->spb : 120.0f);
+    if (in->mw[i] == 0.0f) return r;
+    r += in->mw[i] * c->wheel;
+    return r < 0.0f ? 0.0f : r > 127.5f ? 127.5f : r;
+}
+
+/* job: NULL = the effect is created here; else it is only described (every
+ * display works, the slot passes the sound through) and *job says what to make */
+static void inst_load(sp_fx_chain_t *c, sp_fx_inst_t *in, const sp_fx_slot_t *s, int index, sp_fx_job_t *job)
 {
     const sp_fx_reg_t *reg;
     int i, nraw;
@@ -207,14 +247,16 @@ static void inst_load(sp_fx_chain_t *c, sp_fx_inst_t *in, const sp_fx_slot_t *s,
     reg = sp_fx_lookup(in->id);
     nraw = s->nraw < 0 ? 0 : (s->nraw > SP_SLOT_KNOBS ? SP_SLOT_KNOBS : s->nraw);
     for (i = 0; i < SP_FX_MAX_PARAMS; i++) in->raw[i] = i < nraw ? s->raw[i] : 64.0f;
+    if (s->mw_id == in->id)
+        for (i = 0; i < nraw; i++) in->mw[i] = s->mw[i];
     if (!reg || !reg->vt || !reg->vt->process || !reg->vt->create || !sp_fx_available(in->id)) {
         in->state = SP_FX_SLOT_UNAVAILABLE;
         in->label = SP_FX_UNAVAILABLE_LABEL;
         return;
     }
     in->vt = reg->vt;
-    in->st = in->vt->create();
-    if (!in->st) {
+    if (!job) in->st = in->vt->create();
+    if (!job && !in->st) {
         in->vt = NULL;
         in->state = SP_FX_SLOT_UNAVAILABLE;
         in->label = SP_FX_UNAVAILABLE_LABEL;
@@ -229,11 +271,84 @@ static void inst_load(sp_fx_chain_t *c, sp_fx_inst_t *in, const sp_fx_slot_t *s,
            current value = default*0.0078125), the preset value is a target the
            smoother glides to (0.1.23) */
         sp_param_init(&in->prm[i], def, slew);
-        if (i < nraw) sp_param_set_raw(&in->prm[i], s->raw[i]);
-        else in->raw[i] = def;
+        if (i < nraw) sp_param_set_raw(&in->prm[i], wheel_raw(c, in, i));
+        else in->raw[i] = def, in->mw[i] = 0.0f;
     }
     in->state = in->on ? SP_FX_SLOT_ACTIVE : SP_FX_SLOT_OFF;
+    if (job) {
+        job->vt = in->vt;
+        job->fs = c->fs;
+        job->spb = slot_spb(c, in);
+        job->mode = ui_fxsync_dsp(in->mode);
+        job->nparams = in->nparams;
+        for (i = 0; i < in->nparams; i++) job->p[i] = in->prm[i].cur;
+        return;
+    }
     inst_setup(c, in);
+}
+
+/* ---- effect change without stopping the sound -------------------------- */
+
+void *sp_fx_job_make(const sp_fx_job_t *j)
+{
+    void *st = j->vt->create();
+    if (!st) return NULL;
+    if (j->vt->setup) j->vt->setup(st, j->fs, j->mode);
+    if (j->vt->set_tempo) j->vt->set_tempo(st, j->spb);
+    if (j->vt->reset) j->vt->reset(st);
+    if (j->vt->set_params) j->vt->set_params(st, j->p, j->nparams ? (uint32_t)((1u << j->nparams) - 1u) : 0u);
+    return st;
+}
+
+int sp_fx_chain_update(sp_fx_chain_t *c, const sp_fx_slot_t *slots, int nslots, unsigned *seq,
+                       sp_fx_job_t job[SP_MAX_SLOTS], sp_fx_old_t old[SP_MAX_SLOTS])
+{
+    int i, k, n = 0;
+    if (!slots || nslots < 0) nslots = 0;
+    if (nslots > SP_MAX_SLOTS) nslots = SP_MAX_SLOTS;
+    for (i = 0; i < SP_MAX_SLOTS; i++) {
+        sp_fx_inst_t *in = &c->slot[i];
+        const sp_fx_slot_t *s = &slots[i];
+        job[i].seq = 0;
+        old[i].vt = NULL;
+        old[i].st = NULL;
+        if (i < nslots && i < c->nslots && in->vt && in->id == sp_fx_resolve_id(s, i) &&
+            ui_fxsync_dsp(in->mode) == ui_fxsync_dsp(s->reg_type >= 0 ? sp_fx_stip_mode(s->reg_type, s->mode) : s->mode)) {
+            /* same effect: it goes on, with the values and the switch of the slot */
+            int nraw = s->nraw < 0 ? 0 : s->nraw > SP_SLOT_KNOBS ? SP_SLOT_KNOBS : s->nraw;
+            in->mode = s->reg_type >= 0 ? sp_fx_stip_mode(s->reg_type, s->mode) : s->mode;
+            for (k = 0; k < in->nparams && k < nraw; k++) sp_fx_chain_set_param(c, i, k, s->raw[k]);
+            if (i < c->nslots) sp_fx_chain_set_on(c, i, s->present != 0);
+            continue;
+        }
+        if (in->st) {
+            old[i].vt = in->vt;
+            old[i].st = in->st;
+        }
+        memset(in, 0, sizeof *in);
+        in->label = "";
+        if (i >= nslots) continue;
+        inst_load(c, in, s, i, &job[i]);
+        if (in->vt) {
+            if (++*seq == 0) *seq = 1;
+            in->job = job[i].seq = *seq;
+            n++;
+        }
+    }
+    c->nslots = nslots;
+    return n;
+}
+
+int sp_fx_chain_adopt(sp_fx_chain_t *c, int slot, unsigned seq, void *st, float spb)
+{
+    sp_fx_inst_t *in;
+    if (slot < 0 || slot >= c->nslots) return 0;
+    in = &c->slot[slot];
+    if (!seq || in->job != seq || in->st || !in->vt) return 0;
+    in->st = st;
+    in->job = 0;
+    if ((ui_fxsync_dsp(in->mode) & 1u) && in->vt->set_tempo && slot_spb(c, in) != spb) in->vt->set_tempo(st, slot_spb(c, in));
+    return 1;
 }
 
 /* ---- chain ------------------------------------------------------------- */
@@ -245,6 +360,7 @@ void sp_fx_chain_init(sp_fx_chain_t *c, float fs)
     c->fs = fs > 0.0f ? fs : 44100.0f;
     c->spb = sp_samples_per_beat(c->fs, 120.0f);
     for (i = 0; i < SP_MAX_SLOTS; i++) c->slot[i].label = "";
+    c->wheel = -1.0f;                  /* no CC1 yet: wheel at 0 */
 }
 
 void sp_fx_chain_free(sp_fx_chain_t *c)
@@ -262,7 +378,7 @@ int sp_fx_chain_load(sp_fx_chain_t *c, const sp_fx_slot_t *slots, int nslots)
     if (nslots > SP_MAX_SLOTS) nslots = SP_MAX_SLOTS;
     c->nslots = nslots;
     for (i = 0; i < nslots; i++) {
-        inst_load(c, &c->slot[i], &slots[i], i);
+        inst_load(c, &c->slot[i], &slots[i], i, NULL);
         if (c->slot[i].state == SP_FX_SLOT_ACTIVE) active++;
     }
     return active;
@@ -277,13 +393,22 @@ void sp_fx_chain_set_rate(sp_fx_chain_t *c, float fs)
     for (i = 0; i < c->nslots; i++) inst_setup(c, &c->slot[i]);
 }
 
+/* Rates held by a division of the user. */
+static void sync_params(const sp_fx_chain_t *c, sp_fx_inst_t *in)
+{
+    int i;
+    for (i = 0; i < in->nparams; i++)
+        if (ui_fxsync_knob(in->id, i)) sp_param_set_raw(&in->prm[i], wheel_raw(c, in, i));
+}
+
 void sp_fx_chain_set_bpm(sp_fx_chain_t *c, float bpm)
 {
     int i;
     c->spb = sp_samples_per_beat(c->fs, bpm);
     for (i = 0; i < c->nslots; i++) {
         sp_fx_inst_t *in = &c->slot[i];
-        if (in->st && in->vt->set_tempo && (in->mode & 1u)) in->vt->set_tempo(in->st, c->spb);
+        if (in->st && in->vt->set_tempo && (ui_fxsync_dsp(in->mode) & 1u)) in->vt->set_tempo(in->st, c->spb);
+        if (in->mode & UI_FXS_USER) sync_params(c, in);
     }
 }
 
@@ -295,7 +420,21 @@ void sp_fx_chain_set_param(sp_fx_chain_t *c, int slot, int idx, float raw)
     if (raw < 0.0f) raw = 0.0f;
     if (raw > 127.5f) raw = 127.5f;
     in->raw[idx] = raw;
-    if (idx < in->nparams) sp_param_set_raw(&in->prm[idx], raw);
+    if (idx < in->nparams) sp_param_set_raw(&in->prm[idx], wheel_raw(c, in, idx));
+    if (idx == 0 && (in->mode & UI_FXS_USER)) sync_params(c, in);   /* the first knob may choose the law */
+}
+
+void sp_fx_chain_set_wheel(sp_fx_chain_t *c, int cc1)
+{
+    float w = cc1 > 0 ? (float)(cc1 > 127 ? 127 : cc1) / 127.0f - 1.0f : -1.0f;
+    int k, i;
+    if (w == c->wheel) return;
+    c->wheel = w;
+    for (k = 0; k < c->nslots; k++) {
+        sp_fx_inst_t *in = &c->slot[k];
+        for (i = 0; i < in->nparams; i++)
+            if (in->mw[i] != 0.0f) sp_param_set_raw(&in->prm[i], wheel_raw(c, in, i));
+    }
 }
 
 void sp_fx_chain_set_on(sp_fx_chain_t *c, int slot, int on)
@@ -346,7 +485,15 @@ void sp_fx_chain_process(sp_fx_chain_t *c, float *lr, int frames)
         if (n > SP_FX_BLOCK) n = SP_FX_BLOCK;
         for (i = 0; i < c->nslots; i++) {
             sp_fx_inst_t *in = &c->slot[i];
-            if (in->state == SP_FX_SLOT_ACTIVE) inst_block(in, lr + 2 * done, n);
+            float *b = lr + 2 * done;
+            if (in->state != SP_FX_SLOT_ACTIVE || !in->st) continue;
+            inst_block(in, b, n);
+            /* a NaN or an infinity caught in a feedback loop would stay until
+             * the next load: the effect restarts and the block is silent */
+            if (!ui_finite(b[2 * n - 1] + b[2 * n - 2])) {
+                if (in->vt->reset) in->vt->reset(in->st);
+                memset(b, 0, (size_t)n * 2 * sizeof *b);
+            }
         }
         done += n;
     }

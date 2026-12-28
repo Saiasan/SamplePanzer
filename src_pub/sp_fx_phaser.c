@@ -1,4 +1,4 @@
-/* sp_fx_phaser.c - Phaser (effect id 0x4ed), public edition.
+/* sp_fx_phaser.c - Phaser (effect id 0x4ed).
  *
  * Clean-room: handoff/specs_pub/0x4ed_phaser.md only (sections 2-8).
  * 1..10 stages, each a squared first-order allpass ((c - z^-1)/(1 - c z^-1))^2
@@ -32,6 +32,8 @@ typedef struct {
 typedef struct {
     int fs;
     float rate, bias, depth, fbk, spread;
+    float rate_k;        /* rate from the Rate knob */
+    float div, spb;      /* ST3 tempo division in beats, 0 = none */
     int nst;
     float w;
     float fbs[2];
@@ -142,7 +144,8 @@ static void *ph_create(void)
     ph_t *p = (ph_t *)calloc(1, sizeof *p);
     int c, j;
     if (!p) return NULL;
-    p->rate = 250000.0f;
+    p->rate = p->rate_k = 250000.0f;
+    p->spb = 22050.0f;
     p->w = 100.0f;
     p->depth = 0.22f;
     p->nst = 2;
@@ -169,7 +172,7 @@ static void ph_setup(void *st, float fs, uint32_t mode)
 {
     ph_t *p = (ph_t *)st;
     int c, j;
-    (void)mode;
+    p->div = sp_fx_div_beats(mode);
     ph_init_fs(p, (int)fs);
     for (c = 0; c < 2; c++)
         for (j = 0; j < PH_STAGES; j++) p->st[c][j].w = -1.0f;   /* force a redesign */
@@ -188,11 +191,29 @@ static void ph_reset(void *st)
         }
 }
 
+/* LFO rate: one cycle (fs 1e-5 rate ln 2 frames [INFERE]) per ST3 tempo
+ * division, kept in the knob range; else the knob. */
+static float ph_rate(const ph_t *p)
+{
+    double r;
+    if (!(p->div > 0.0f && p->spb > 0.0f)) return p->rate_k;
+    r = (double)p->spb * p->div / ((double)p->fs * 1e-5 * 0.69314718055994531);
+    return (float)(r < 7500.0 ? 7500.0 : r > 1007500.0 ? 1007500.0 : r);
+}
+
+static void ph_set_tempo(void *st, float spb)
+{
+    ph_t *p = (ph_t *)st;
+    p->spb = spb;
+    p->rate = ph_rate(p);   /* lfo_freq takes it at the next block */
+}
+
 static void ph_set_params(void *st, const float *pp, uint32_t changed)
 {
     ph_t *p = (ph_t *)st;
     if (changed & 1u) {
-        p->rate = (float)((1.0 - powf(pp[0], 0.2f)) * 1e6 + 7500.0);
+        p->rate_k = (float)((1.0 - powf(pp[0], 0.2f)) * 1e6 + 7500.0);
+        p->rate = ph_rate(p);
         lfo_phase(&p->lfo[1], p->lfo[0].phase + p->spread);   /* old spread */
     }
     if (changed & 2u) p->nst = (int)(9.0f * pp[1] + 1.5f);
@@ -253,5 +274,5 @@ static float ph_law(int idx, float p)
 const sp_fx_vt sp_fx_phaser = {
     0x4ed, "Phaser", 6, k_def, NULL, k_name, k_unit,
     ph_create, ph_destroy, ph_setup, ph_reset, ph_set_params,
-    NULL, ph_process, ph_law,
+    ph_set_tempo, ph_process, ph_law,
 };

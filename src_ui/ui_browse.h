@@ -1,10 +1,18 @@
-/* ui_browse.h - sound browser of the SamplePanzer UI, shared by both editions.
+/* ui_browse.h - sound browser of the SamplePanzer UI.
  *
  * Design of the port (not taken from the original program): banks
  * (libraries), groups (folders of a bank), and the sounds of a group in
  * browse order (sub-folder, base sound, then its variations), shown by
  * pages of UI_BROWSE_N sounds; group and bank lists by pages of
- * UI_GRP_ROWS rows.
+ * UI_GRP_ROWS rows. A SoundFont is shown as a folder of its presets: in
+ * "dir/file.sf2#n" the '#' acts as a separator, so the .sf2 is a group or a
+ * sub-folder, its presets in bank / program order shown as "001 Name"
+ * ("128:001 Name" outside bank 0).
+ *
+ * Entries below "<root>/User/Sources/" (sources copied there by the
+ * import, kept so the .pnz sounds can link to them) are hidden: they stay
+ * in the library but get no group and come after the nvis browse positions,
+ * so no page, group or sound_prev / next reaches them.
  *
  * The engine gives the library entries (ui_browse_build) and keeps them
  * valid and unchanged until the next build or ui_browse_free. It calls
@@ -33,11 +41,13 @@ typedef struct {
     const char *name;   /* name shown (file name without extension) */
     int preset;         /* 1 = edit preset of an instrument (variation candidate) */
     int instrument;     /* entry index of its instrument, -1 = instrument missing */
+    int prog;           /* SF2 preset ("file.sf2#n"): bank * 128 + program + 1, 0 = not one */
 } ui_entry_t;
 
 typedef struct {
     const ui_entry_t *ent;
     int n;
+    int nvis;                     /* browse positions shown (hidden entries come after) */
     char root[512];
     int ngrp, nbank;
     char grpname[UI_MAX_GRP][UI_NAME];
@@ -49,9 +59,15 @@ typedef struct {
     int grp, bpage, gpage;        /* group shown, its page, page of the group list */
     int gdepth;                   /* path component of the group folder */
     int gskip;                    /* path components shared by every entry */
-    int *egrp, *gorder, *gpos;    /* entry -> group, browse order, entry -> position */
+    int *egrp, *gorder, *gpos;    /* entry -> group (-1 = hidden), browse order, entry -> position */
     unsigned char *evar;          /* entry -> 1 when listed as a variation */
+    unsigned char *edep;          /* entry -> path component of its group folder */
 } ui_browse_t;
+
+/* Name without the sorting prefix of the SampleTank 3 files and folders
+ * ("001__Tonewheel", "Y__Grand Piano 1 Eco"): only what is shown changes,
+ * the order keeps following the full name. */
+const char *ui_browse_shown(const char *name);
 
 void ui_browse_init(ui_browse_t *b);
 void ui_browse_free(ui_browse_t *b);

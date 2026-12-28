@@ -1,8 +1,8 @@
-/* ui_fxtypes.h - effect menu that both editions share (fx_type key).
+/* ui_fxtypes.h - effect menu (fx_type key).
  *
  * The value of fx_type is index + 1 into UI_FX_TYPES, 0 = no effect. Projects
- * save that value, so entries are only ever appended. The names are common
- * music terms. Envelope Filter is the Filter effect (0x4b3) with slot mode
+ * save that value, so entries are only ever appended. The names are those of
+ * the original menus. Envelope Filter is the Filter effect (0x4b3) with slot mode
  * bit 2 set; id 0 is the EQ/COMP effect. sync = the effect can follow the
  * tempo (BPM SYNC).
  */
@@ -31,7 +31,21 @@ static const ui_fx_type_t UI_FX_TYPES[] = {
     {0x4b8, 0, 1, "Slicer"},       {0, 0, 0, "EQ/COMP"},
     {0x4e3, 0, 0, "Multi Filter"},  {0x4e2, 0, 0, "Envelope Flanger"}, {0x4ee, 0, 0, "Crusher"},
     {0x4ec, 0, 0, "Overdrive"},     {0x4e8, 0, 0, "PreAmp"},          {0x4c7, 0, 0, "Channel Strip"},
-    {0x4ef, 0, 0, "CSReverb"},
+    {0x4ef, 0, 0, "CSReverb"},      {0x4fc, 0, 1, "Chorus C1"},     {0x4ff, 0, 1, "Small Phazer"},
+    {0x501, 0, 0, "Overscream"},     {0x4fe, 0, 1, "Uni-V"},
+    {0x4fd, 0, 1, "Opto Tremolo"},  {0x500, 0, 1, "Electric Flanger"},
+    {0x4f3, 0, 0, "Amp+Cab Eco"},       {0x4fa, 0, 0, "Jazz Amp 120"},
+    {0x4f7, 0, 0, "American Vintage T"}, {0x4f8, 0, 0, "British Tube Lead"},
+    {0x4f9, 0, 0, "Modern Tube Lead"}, {0x504, 0, 0, "Model 670"},
+    {0x502, 0, 0, "Black 76"}, {0x505, 0, 0, "Vintage EQ-1A"}, {0x507, 0, 0, "Hall Reverb"},
+    {0x509, 0, 0, "ConvoRoom"}, {0x4f6, 0, 0, "Rotary"},
+    {0x503, 0, 0, "White 2A"},
+    {0x506, 0, 1, "Tape Echo"},
+    {0x508, 0, 0, "Plate Reverb"},
+    {0x50a, 0, 0, "Acoustic Resonance"},
+    {0x50b, 0, 0, "Stereo Imager"},
+    {0x4f5, 0, 0, "Piano Lid"},
+    {0x4fb, 0, 0, "SVT Classic"},   /* 0.2.8 */
 };
 #define UI_FX_NTYPES ((int)(sizeof UI_FX_TYPES / sizeof UI_FX_TYPES[0]))
 

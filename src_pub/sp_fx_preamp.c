@@ -1,4 +1,4 @@
-/* sp_fx_preamp.c - Pre Amp (effect id 0x4e8), public edition.
+/* sp_fx_preamp.c - Pre Amp (effect id 0x4e8).
  *
  * Clean-room: handoff/specs_pub/0x4e8_pre_amp.md (sections 2-10).
  * Ten amp models: three filters, gain, clipper (hard / quadratic knee /

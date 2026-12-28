@@ -1,4 +1,4 @@
-/* sp_fx_auto_pan.c - Auto Pan (effect id 0x4b6), public edition.
+/* sp_fx_auto_pan.c - Auto Pan (effect id 0x4b6).
  *
  * Clean-room: handoff/specs_pub/0x4b6_auto_pan.md only (recipe section 12).
  * Triangle counter in frames sweeps an equal-power pan table (L^2+R^2 = 2,
@@ -16,6 +16,8 @@ typedef struct {
     float fs;
     float spb;       /* B = fs*60/BPM (no factor 2, recipe 7) */
     float F;         /* beats per sweep */
+    float Fk;        /* F from the Speed knob */
+    float div;       /* ST3 tempo division in beats, 0 = none */
     int P;           /* sweep length in frames */
     int dir;         /* 1 = rising */
     int cnt;
@@ -84,7 +86,7 @@ static void *pan_create(void)
     if (!a) return NULL;
     a->fs = 44100.0f;
     a->spb = 22050.0f;
-    a->F = 1.0f;
+    a->F = a->Fk = 1.0f;
     a->gL = a->gR = 1.0f;
     pan_period(a);
     return a;
@@ -98,8 +100,10 @@ static void pan_destroy(void *st)
 static void pan_setup(void *st, float fs, uint32_t mode)
 {
     pan_t *a = (pan_t *)st;
-    (void)mode;
     a->fs = fs;
+    a->div = sp_fx_div_beats(mode);   /* sweep = division */
+    a->F = a->div > 0.0f ? a->div : a->Fk;
+    pan_period(a);
 }
 
 static void pan_reset(void *st)
@@ -124,7 +128,8 @@ static void pan_set_params(void *st, const float *p, uint32_t changed)
         }
     }
     if (changed & 2u) {
-        a->F = 0.11f * (float)pow(7.0, 1.42 * (1.0 - p[1]));
+        a->Fk = 0.11f * (float)pow(7.0, 1.42 * (1.0 - p[1]));
+        a->F = a->div > 0.0f ? a->div : a->Fk;
         pan_period(a);
     }
 }

@@ -115,15 +115,18 @@ static double max_err(const float *a, const float *b, int n)
  * ------------------------------------------------------------------- */
 static void test_registry(void)
 {
-    static const struct { uint32_t id; const char *name; int np; } k[6] = {
+    static const struct { uint32_t id; const char *name; int np; } k[12] = {
         {0x4b8, "Slicer", 5}, {0x4c4, "Plate Reverb", 5}, {0x4c5, "Hall Reverb", 5},
-        {0x4c9, "Room Reverb", 5}, {0x4e5, "Cabinet", 4}, {0x4e6, "Spring Reverb", 2}};
+        {0x4c9, "Room Reverb", 5}, {0x4e5, "Cabinet", 4}, {0x4e6, "Spring Reverb", 2},
+        {0x507, "Hall Reverb", 7}, {0x508, "Plate Reverb", 7}, {0x509, "ConvoRoom", 6},
+        {0x50a, "Acoustic Resonance", 6},
+        {0x50b, "Stereo Imager", 2}, {0x4f5, "Piano Lid", 2}};
     int i, n = 0;
     printf("registry\n");
     while (sp_fx_grp_rev[n]) n++;
-    CHECK(n == 6, "group size %d", n);
+    CHECK(n == 12, "group size %d", n);
     CHECK(find(0x4ef) == NULL, "0x4ef must stay out of the lot");
-    for (i = 0; i < 6; i++) {
+    for (i = 0; i < 12; i++) {
         const sp_fx_vt *vt = find(k[i].id);
         CHECK(vt != NULL, "missing 0x%x", k[i].id);
         if (!vt) continue;
@@ -805,6 +808,291 @@ static void test_cabinet(void)
 }
 
 /* ---------------------------------------------------------------------
+ * CSR Hall (0x507): a decaying stereo tail from an impulse on L (sent
+ * after the 0.17 s input gain glide), a longer
+ * tail with a larger Rev Time, Mix 0 exactly dry once the mix glide is
+ * over, and the High Freq law.
+ * ------------------------------------------------------------------- */
+static double energy(const float *b, int i0, int i1)
+{
+    double e = 0.0;
+    int i;
+    for (i = 2 * i0; i < 2 * i1; i++) e += (double)b[i] * b[i];
+    return e;
+}
+
+/* impulse on L at frame 10000, output from there */
+static float *csr_impulse(const sp_fx_vt *vt, const float *raw, int n)
+{
+    const int d = 10000;
+    float *b = (float *)calloc((size_t)2 * (n + d), sizeof(float));
+    void *st = open_fx(vt, raw, FS);
+    b[2 * d] = 1.0f;
+    run(vt, st, b, n + d);
+    vt->destroy(st);
+    memmove(b, b + 2 * d, sizeof(float) * 2 * n);
+    return b;
+}
+
+static void test_csr_hall(void)
+{
+    const sp_fx_vt *vt = find(0x507);
+    float raw[7], *h, *x, *b;
+    const int n = (int)(3.0f * FS), h1 = (int)(0.5f * FS), s1 = (int)FS;
+    double e1, e2, eR, eLong;
+    void *st;
+    int i, same = 1;
+    printf("csr hall\n");
+    CHECK(vt != NULL, "0x507 missing");
+    if (!vt) return;
+    for (i = 0; i < 7; i++) raw[i] = vt->def_raw[i];
+    h = csr_impulse(vt, raw, n);
+    CHECK(finite_all(h, n), "not finite");
+    e1 = energy(h, h1, s1);
+    e2 = energy(h, 2 * s1 + h1, n);
+    for (eR = 0.0, i = h1; i < s1; i++) eR += (double)h[2 * i + 1] * h[2 * i + 1];
+    CHECK(e1 > 1e-6, "no tail (%g)", e1);
+    CHECK(e2 < e1 * 0.1, "tail does not decay (%g %g)", e1, e2);
+    CHECK(eR > e1 * 0.1, "no right channel (%g of %g)", eR, e1);
+    printf("  tail 0.5-1 s %.3g, 2.5-3 s %.3g\n", e1, e2);
+    free(h);
+    raw[2] = 124;
+    h = csr_impulse(vt, raw, n);
+    eLong = energy(h, 2 * s1 + h1, n);
+    CHECK(eLong > e2 * 4.0, "Rev Time max not longer (%g vs %g)", eLong, e2);
+    free(h);
+    for (i = 0; i < 7; i++) raw[i] = vt->def_raw[i];
+    raw[0] = 0;
+    x = (float *)malloc(sizeof(float) * 2 * s1);
+    b = (float *)malloc(sizeof(float) * 2 * s1);
+    for (i = 0; i < 2 * s1; i++) x[i] = b[i] = 0.5f * frand();
+    st = open_fx(vt, raw, FS);
+    run(vt, st, b, s1);
+    vt->destroy(st);
+    for (i = 2 * h1; i < 2 * s1; i++) same &= b[i] == x[i];
+    CHECK(same, "Mix 0 is not dry after the glide");
+    free(x); free(b);
+    CHECK(fabsf(vt->law(4, 97.0f / 128.0f) - 3767.0f) < 20.0f, "law High Freq %g", vt->law(4, 97.0f / 128.0f));
+    CHECK(vt->law(6, 1.0f) == 40.0f, "law Size");
+}
+
+/* ---------------------------------------------------------------------
+ * CSR Plate (0x508): a decaying stereo tail from an impulse on L, a
+ * longer tail with Rev Time max, Mix 0 exactly dry once the mix glide is
+ * over, and the Low Time / High Freq / Size laws.
+ * ------------------------------------------------------------------- */
+static void test_csr_plate(void)
+{
+    const sp_fx_vt *vt = find(0x508);
+    float raw[7], *h, *x, *b;
+    const int n = (int)(3.0f * FS), h1 = (int)(0.5f * FS), s1 = (int)FS;
+    double e1, e2, eR, eLong;
+    void *st;
+    int i, same = 1;
+    printf("csr plate\n");
+    CHECK(vt != NULL, "0x508 missing");
+    if (!vt) return;
+    for (i = 0; i < 7; i++) raw[i] = vt->def_raw[i];
+    h = csr_impulse(vt, raw, n);
+    CHECK(finite_all(h, n), "not finite");
+    e1 = energy(h, h1, s1);
+    e2 = energy(h, 2 * s1 + h1, n);
+    for (eR = 0.0, i = h1; i < s1; i++) eR += (double)h[2 * i + 1] * h[2 * i + 1];
+    CHECK(e1 > 1e-6, "no tail (%g)", e1);
+    CHECK(e2 < e1 * 0.1, "tail does not decay (%g %g)", e1, e2);
+    CHECK(eR > e1 * 0.1, "no right channel (%g of %g)", eR, e1);
+    printf("  tail 0.5-1 s %.3g, 2.5-3 s %.3g\n", e1, e2);
+    free(h);
+    raw[2] = 128;
+    h = csr_impulse(vt, raw, n);
+    CHECK(finite_all(h, n), "Rev Time max not finite");
+    eLong = energy(h, 2 * s1 + h1, n);
+    CHECK(eLong > e2 * 4.0, "Rev Time max not longer (%g vs %g)", eLong, e2);
+    free(h);
+    for (i = 0; i < 7; i++) raw[i] = vt->def_raw[i];
+    raw[0] = 0;
+    x = (float *)malloc(sizeof(float) * 2 * s1);
+    b = (float *)malloc(sizeof(float) * 2 * s1);
+    for (i = 0; i < 2 * s1; i++) x[i] = b[i] = 0.5f * frand();
+    st = open_fx(vt, raw, FS);
+    run(vt, st, b, s1);
+    vt->destroy(st);
+    for (i = 2 * h1; i < 2 * s1; i++) same &= b[i] == x[i];
+    CHECK(same, "Mix 0 is not dry after the glide");
+    free(x); free(b);
+    CHECK(fabsf(vt->law(3, 1.0f) - 4.0f) < 1e-5f, "law Low Time %g", vt->law(3, 1.0f));
+    CHECK(fabsf(vt->law(4, 97.0f / 128.0f) - 3767.0f) < 20.0f, "law High Freq %g", vt->law(4, 97.0f / 128.0f));
+    CHECK(vt->law(6, 1.0f) == 40.0f, "law Size");
+}
+
+/* ---------------------------------------------------------------------
+ * Convolution Reverb (0x509). Without its wav files (SP_TEST_IR_DIR) it
+ * must leave the buffer untouched. With them: Mix 0 is the dry signal,
+ * the output of a noise burst equals the direct convolution with the
+ * measured impulse response (zero latency, every partition level), and
+ * Time max plays the room 1.25 times slower than Time 0.
+ * ------------------------------------------------------------------- */
+static double centroid(const float *b, int n)
+{
+    double s = 0.0, w = 0.0;
+    int i;
+    for (i = 0; i < n; i++) {
+        double e = (double)b[2 * i] * b[2 * i];
+        s += e * i;
+        w += e;
+    }
+    return w > 0.0 ? s / w : 0.0;
+}
+
+static void test_conv_reverb(void)
+{
+    const sp_fx_vt *vt = find(0x509);
+    /* IR, Time, HP, LP, Stereo, Mix: time 0 = kernel at the engine rate,
+     * filters off, full width, wet only */
+    float raw[6] = {2, 0, 0, 128, 128, 128}, *b, *h, *x, *hh;
+    const int n = 20000, nh = 48000;
+    double e = 0.0, pk = 0.0, c0, c1;
+    void *st;
+    int i, j, same = 1;
+    printf("convolution reverb\n");
+    if (!vt) return;
+    b = (float *)malloc(sizeof(float) * 2 * n);
+    x = (float *)malloc(sizeof(float) * 2 * n);
+    for (i = 0; i < 2 * n; i++) x[i] = i < 2 * 9000 ? 0.5f * frand() : 0.0f;
+    memcpy(b, x, sizeof(float) * 2 * n);
+    st = open_fx(vt, NULL, FS);
+    run(vt, st, b, n);
+    vt->destroy(st);
+    for (i = 0; i < 2 * n; i++) same &= b[i] == x[i];
+    if (same) {
+        printf("  wav files not available (SP_TEST_IR_DIR unset): transparent\n");
+        free(b); free(x);
+        return;
+    }
+    raw[5] = 0;
+    memcpy(b, x, sizeof(float) * 2 * n);
+    st = open_fx(vt, raw, FS);
+    run(vt, st, b, n);
+    vt->destroy(st);
+    CHECK(max_err(b, x, n) == 0.0, "Mix 0 is not the dry signal (%g)", max_err(b, x, n));
+    raw[5] = 128;
+    h = impulse_run(vt, raw, FS, nh, 0);   /* L = 0.55 irL, R = 0.45 irR */
+    hh = (float *)malloc(sizeof(float) * 2 * n);
+    for (i = 0; i < n; i++) { hh[2 * i] = h[2 * i] / 0.55f; hh[2 * i + 1] = h[2 * i + 1] / 0.45f; }
+    memcpy(b, x, sizeof(float) * 2 * n);
+    st = open_fx(vt, raw, FS);
+    run(vt, st, b, n);
+    vt->destroy(st);
+    for (i = 0; i < n; i++) {
+        double ya = 0.0, yb = 0.0;
+        for (j = 0; j <= i; j++) {
+            double a = 0.55 * x[2 * j] + 0.45 * x[2 * j + 1], c = 0.55 * x[2 * j + 1] + 0.45 * x[2 * j];
+            ya += a * hh[2 * (i - j)];
+            yb += c * hh[2 * (i - j) + 1];
+        }
+        if (fabs(ya - b[2 * i]) > e) e = fabs(ya - b[2 * i]);
+        if (fabs(yb - b[2 * i + 1]) > e) e = fabs(yb - b[2 * i + 1]);
+        if (fabs(ya) > pk) pk = fabs(ya);
+    }
+    printf("  noise burst vs direct convolution: max err %.3g (peak %.3g)\n", e, pk);
+    CHECK(e < 1e-4 * pk, "partitioned convolution off by %g", e);
+    c0 = centroid(h, nh);
+    free(h);
+    raw[1] = 128;
+    h = impulse_run(vt, raw, FS, nh, 0);
+    c1 = centroid(h, nh);
+    printf("  energy centroid Time 0 %.0f, Time max %.0f samples (ratio %.3f)\n", c0, c1, c1 / c0);
+    CHECK(fabs(c1 / c0 - 1.25) < 0.05, "Time ratio %.3f", c1 / c0);
+    free(h); free(hh); free(b); free(x);
+}
+
+/* ---------------------------------------------------------------------
+ * Acoustic Resonance (0x50a). Without its wav files it stays transparent.
+ * ------------------------------------------------------------------- */
+static void test_acoustic_res(void)
+{
+    const sp_fx_vt *vt = find(0x50a);
+    /* Instrument 0 (Sustain On), Timbre 0.5 = kernel at the engine rate,
+     * Width 1, Level 1, Control 1 */
+    float raw[6] = {0, 64, 128, 128, 128, 1}, *b, *x, *h;
+    const int n = 8000;
+    const double k = 0.1 * 0x1.d2f316p-1;   /* Level^2 * 0.1, -0.8 dB */
+    double e = 0.0, pk = 0.0, d;
+    void *st;
+    int i, j, same = 1, rz = 1;
+    printf("acoustic resonance\n");
+    if (!vt) return;
+    b = (float *)malloc(sizeof(float) * 2 * n);
+    x = (float *)malloc(sizeof(float) * 2 * n);
+    for (i = 0; i < 2 * n; i++) x[i] = i < 2 * 4000 ? 0.5f * frand() : 0.0f;
+    memcpy(b, x, sizeof(float) * 2 * n);
+    st = open_fx(vt, raw, FS);
+    run(vt, st, b, n);
+    vt->destroy(st);
+    for (i = 0; i < 2 * n; i++) same &= b[i] == x[i];
+    if (same) {
+        printf("  wav files not available: transparent\n");
+        free(b); free(x);
+        return;
+    }
+    raw[3] = 0;                                         /* Level 0 */
+    memcpy(b, x, sizeof(float) * 2 * n);
+    st = open_fx(vt, raw, FS); run(vt, st, b, n); vt->destroy(st);
+    CHECK(max_err(b, x, n) == 0.0, "Level 0 is not the dry signal (%g)", max_err(b, x, n));
+    raw[3] = 128; raw[4] = 0;                           /* Sustain On, Control 0 */
+    memcpy(b, x, sizeof(float) * 2 * n);
+    st = open_fx(vt, raw, FS); run(vt, st, b, n); vt->destroy(st);
+    CHECK(max_err(b, x, n) == 0.0, "Control 0 with Sustain On is not dry (%g)", max_err(b, x, n));
+    raw[5] = 0;                                         /* Sustain Off: Control unused */
+    memcpy(b, x, sizeof(float) * 2 * n);
+    st = open_fx(vt, raw, FS); run(vt, st, b, n); vt->destroy(st);
+    CHECK(max_err(b, x, n) > 1e-4, "Sustain Off with Control 0 stays dry");
+    {                                                   /* another instrument: still heard, and back */
+        float v[6], c[2 * 512];
+        for (i = 0; i < 6; i++) v[i] = raw[i] / 128.0f;
+        st = open_fx(vt, raw, FS);
+        for (j = 0; j < 2; j++) {
+            v[0] = j ? 0.0f : 1.0f / 128.0f;
+            vt->set_params(st, v, 1u);
+            memcpy(c, x, sizeof c);
+            run(vt, st, c, 512);
+            CHECK(max_err(c, x, 512) > 1e-5, "instrument change %d leaves the sound dry", j);
+        }
+        vt->destroy(st);
+    }
+    raw[5] = 1; raw[4] = 128;
+    h = impulse_run(vt, raw, FS, n, 0);                 /* L only: R stays silent */
+    for (i = 0; i < n; i++) rz &= h[2 * i + 1] == 0.0f;
+    CHECK(rz, "Width 1 leaks L into R");
+    free(h);
+    h = impulse_run(vt, raw, FS, n, 1);
+    h[0] -= 1.0f; h[1] -= 1.0f;                         /* wet impulse response */
+    memcpy(b, x, sizeof(float) * 2 * n);
+    st = open_fx(vt, raw, FS); run(vt, st, b, n); vt->destroy(st);
+    for (i = 0; i < n; i++) {
+        double ya = x[2 * i], yb = x[2 * i + 1];
+        for (j = 0; j <= i; j++) {
+            ya += x[2 * j] * (double)h[2 * (i - j)];
+            yb += x[2 * j + 1] * (double)h[2 * (i - j) + 1];
+        }
+        if (fabs(ya - b[2 * i]) > e) e = fabs(ya - b[2 * i]);
+        if (fabs(yb - b[2 * i + 1]) > e) e = fabs(yb - b[2 * i + 1]);
+        if (fabs(ya - x[2 * i]) > pk) pk = fabs(ya - x[2 * i]);
+    }
+    printf("  noise burst vs direct convolution: max err %.3g (wet peak %.3g, gain %.4f)\n", e, pk, k);
+    CHECK(e < 1e-4 * pk, "partitioned convolution off by %g", e);
+    raw[2] = 0;                                         /* Width 0: mono resonance */
+    memcpy(b, x, sizeof(float) * 2 * n);
+    st = open_fx(vt, raw, FS); run(vt, st, b, n); vt->destroy(st);
+    for (i = 0, d = 0.0; i < n; i++) {
+        double t = fabs((b[2 * i] - x[2 * i]) - (b[2 * i + 1] - x[2 * i + 1]));
+        if (t > d) d = t;
+    }
+    CHECK(d < 1e-6, "Width 0 is not mono (%g)", d);
+    free(h); free(b); free(x);
+}
+
+/* ---------------------------------------------------------------------
  * CPU cost (information): seconds of compute per second of audio
  * ------------------------------------------------------------------- */
 static void bench_cpu(void)
@@ -832,6 +1120,108 @@ static void bench_cpu(void)
     }
 }
 
+/* ---------------------------------------------------------------------
+ * Stereo Imager (0x50b): W = 1 - 2 * Width, left = a + W*b, right = b + W*a
+ * (a, b swapped by Invert), exact in f32 with the product taken first.
+ * ------------------------------------------------------------------- */
+static void test_stereo_imager(void)
+{
+    const sp_fx_vt *vt = find(0x50b);
+    static const float wr[5] = {64, 0, 128, 32, 93};
+    const int n = 1000;
+    float *b, *x;
+    int t, inv, i, bad;
+    printf("stereo imager\n");
+    if (!vt) return;
+    b = (float *)malloc(sizeof(float) * 2 * n);
+    x = (float *)malloc(sizeof(float) * 2 * n);
+    for (i = 0; i < 2 * n; i++) x[i] = 0.7f * frand();
+    for (t = 0; t < 5; t++)
+        for (inv = 0; inv < 2; inv++) {
+            float raw[2], kv, w;
+            void *st;
+            raw[0] = wr[t]; raw[1] = (float)inv;
+            kv = wr[t] / 128.0f;
+            w = 1.0f - 2.0f * (kv >= 0.99609375f ? 1.0f : kv);
+            memcpy(b, x, sizeof(float) * 2 * n);
+            st = open_fx(vt, raw, FS);
+            run(vt, st, b, n);
+            bad = 0;
+            for (i = 0; i < n; i++) {
+                float a = x[2 * i + inv], c = x[2 * i + 1 - inv];
+                float tl = w * c, tr = w * a, l = a + tl, r = c + tr;
+                if (b[2 * i] != l || b[2 * i + 1] != r) bad++;
+            }
+            CHECK(bad == 0, "imager raw %g inv %d: %d frames differ", wr[t], inv, bad);
+            if (t == 0 && !inv) CHECK(!memcmp(b, x, sizeof(float) * 2 * n), "imager default not identity");
+            if (t == 1) {
+                for (i = 0; i < n && b[2 * i] == b[2 * i + 1]; i++) {}
+                CHECK(i == n, "imager width 0: left != right at %d", i);
+            }
+            if (t == 2) {
+                for (i = 0; i < n && b[2 * i] == -b[2 * i + 1]; i++) {}
+                CHECK(i == n, "imager width 1: right != -left at %d", i);
+            }
+            vt->destroy(st);
+        }
+    CHECK(vt->law(0, 0.5f) == 100.0f && vt->law(1, 1.0f / 128.0f) == 1.0f, "imager law");
+    printf("  identity, mono sum, side, invert: exact\n");
+    free(b);
+    free(x);
+}
+
+/* ---------------------------------------------------------------------
+ * Lid (0x4f5): lowpass min(4100 * (20000/4100)^v, 0.45 fs), Q 0.71, then a
+ * first order shelf unity at DC, 2^(g/6) at Nyquist, g = 30 v - 15 dB.
+ * Checked on the impulse response (DFT magnitude).
+ * ------------------------------------------------------------------- */
+static double lid_db(const sp_fx_vt *vt, float r0, float r1, double fs, double f)
+{
+    const int n = 8192;
+    float raw[2], *b = (float *)calloc(2 * (size_t)n, sizeof(float));
+    double re = 0.0, im = 0.0, w = 2.0 * PI * f / fs;
+    void *st;
+    int i;
+    raw[0] = r0; raw[1] = r1;
+    st = open_fx(vt, raw, (float)fs);
+    b[0] = 1.0f;
+    run(vt, st, b, n);
+    for (i = 0; i < n; i++) { re += b[2 * i] * cos(w * i); im -= b[2 * i] * sin(w * i); }
+    CHECK(b[1] == 0.0f, "lid: right channel leaks");
+    vt->destroy(st);
+    free(b);
+    return 10.0 * log10(re * re + im * im);
+}
+
+static void test_lid(void)
+{
+    const sp_fx_vt *vt = find(0x4f5);
+    double d0, dp, dm, top;
+    printf("lid\n");
+    if (!vt) return;
+    d0 = lid_db(vt, 128, 64, FS, 1000.0);
+    CHECK(fabs(d0) < 0.01, "lid default 1 kHz %.3f dB", d0);
+    d0 = lid_db(vt, 128, 64, FS, 16000.0);
+    CHECK(fabs(d0 + 0.05) < 0.1, "lid default 16 kHz %.3f dB", d0);
+    d0 = lid_db(vt, 0, 64, FS, 4100.0);
+    CHECK(fabs(d0 + 2.9) < 0.3, "lid closed 4.1 kHz %.3f dB", d0);
+    d0 = lid_db(vt, 0, 64, FS, 8000.0);
+    CHECK(d0 < -12.0, "lid closed 8 kHz %.3f dB", d0);
+    dp = lid_db(vt, 128, 128, FS, 10000.0);
+    dm = lid_db(vt, 128, 0, FS, 10000.0);
+    d0 = lid_db(vt, 128, 64, FS, 10000.0);
+    CHECK(fabs(dp - d0 - 12.89) < 0.1 && fabs(dp + dm - 2.0 * d0) < 0.01,
+          "lid brightness 10 kHz %+.3f / %+.3f dB", dp - d0, dm - d0);
+    d0 = lid_db(vt, 128, 0, FS, 20.0);
+    CHECK(fabs(d0) < 0.01, "lid brightness DC %.3f dB", d0);
+    /* shelf top: near Nyquist at 192 kHz the lowpass is capped at 86.4 kHz */
+    top = lid_db(vt, 128, 128, 192000.0, 60000.0) - lid_db(vt, 128, 64, 192000.0, 60000.0);
+    CHECK(top > 14.5 && top < 15.06, "lid shelf top %.3f dB", top);
+    CHECK(fabs(vt->law(0, 1.0f) - 19845.0f) < 1.0f && fabs(vt->law(0, 0.0f) - 4100.0f) < 0.5f &&
+          vt->law(1, 0.5f) == 0.0f, "lid law");
+    printf("  lowpass, shelf DC / 10 kHz / top, law: ok\n");
+}
+
 int main(void)
 {
     test_registry();
@@ -841,6 +1231,12 @@ int main(void)
     test_slicer();
     test_spring();
     test_cabinet();
+    test_csr_hall();
+    test_csr_plate();
+    test_conv_reverb();
+    test_acoustic_res();
+    test_stereo_imager();
+    test_lid();
     test_reset();
     test_robust();
     bench_cpu();

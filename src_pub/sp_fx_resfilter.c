@@ -1,5 +1,4 @@
-/* sp_fx_resfilter.c - Resonant Filter / Envelope Filter (effect id 0x4b3),
- * public edition.
+/* sp_fx_resfilter.c - Resonant Filter / Envelope Filter (effect id 0x4b3).
  *
  * Clean-room: handoff/specs_pub/0x4b3_resonant_filter.md (recipe section 10).
  * One resonant filter (LP/BP/HP, topology 1, 2 or 4 from the Mode bit

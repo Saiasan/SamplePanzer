@@ -309,6 +309,8 @@ static void zone_read(sp_zone_t *z, const uint8_t *r, int v200)
     z->codec = sp_le32(r);
     z->ch = sp_le32(r + 4);
     z->rate = sp_le32(r + 8);
+    if (z->rate < 4000u) z->rate = 4000u;     /* damaged header */
+    if (z->rate > 192000u) z->rate = 192000u;
     z->blk = sp_le32(r + 0x0c);
     z->frames = sp_le32(r + 0x10);
     z->loop_start = sp_le32(r + 0x14);

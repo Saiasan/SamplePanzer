@@ -1,4 +1,4 @@
-/* sp_fx_phonograph.c - Phonograph (effect id 0x4b7), public edition.
+/* sp_fx_phonograph.c - Phonograph (effect id 0x4b7).
  *
  * Clean-room: handoff/specs_pub/0x4b7_phonograph.md.
  * Chain: saturation (one-pole, hard clip +-1, one-pole) -> + crackle noise

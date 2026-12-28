@@ -65,4 +65,14 @@ typedef struct {
     const sp_fx_vt *vt;
 } sp_fx_reg_t;
 
+/* Beats per LFO cycle of an ST3 tempo division carried in the slot mode
+ * word (bit 0 sync, bits 8..15 n, bits 16..17: 1 triplet, 2 dotted); 0
+ * when the slot has none. A division of n lasts 4/n beats. */
+static inline float sp_fx_div_beats(uint32_t mode)
+{
+    unsigned n = (mode >> 8) & 0xffu, k = (mode >> 16) & 3u;
+    if (!(mode & 1u) || !n) return 0.0f;
+    return (float)(4.0 / ((double)n * (k == 1u ? 1.5 : k == 2u ? 2.0 / 3.0 : 1.0)));
+}
+
 #endif

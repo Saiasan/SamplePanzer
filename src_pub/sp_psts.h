@@ -1,4 +1,4 @@
-/* sp_psts.h - SamplePanzer public edition, PS-TS / STRETCH reader (lot L4).
+/* sp_psts.h - SamplePanzer, PS-TS / STRETCH reader (lot L4).
  *
  * Clean-room: handoff/specs_pub only (engine_psts.md 1-11, engine_p1.md 2,
  * engine_voice.md 4.5). Port decisions are marked [INFERE] in comments.

@@ -1,4 +1,4 @@
-/* sp_voice.h - SamplePanzer public edition, voice engine (lot L3).
+/* sp_voice.h - SamplePanzer, voice engine (lot L3).
  *
  * Clean-room: handoff/specs_pub only (engine_voice.md 2-12, engine_sti.md 6,
  * engine_macro.md, engine_vectors.md). Every law marked [INFERE] in a

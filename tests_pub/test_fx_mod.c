@@ -91,13 +91,13 @@ static int finite_all(const float *b, int n)
 /* Every effect: table complete, defaults run 2 s of noise, finite, bounded. */
 static void test_all_defaults(void)
 {
-    static const uint32_t ids[11] = {0x4b4, 0x4b5, 0x4b6, 0x4ba, 0x4bb, 0x4bc,
-                                     0x4bd, 0x4c8, 0x4ca, 0x4e2, 0x4ed};
+    static const uint32_t ids[17] = {0x4b4, 0x4b5, 0x4b6, 0x4ba, 0x4bb, 0x4bc, 0x4bd, 0x4c8, 0x4ca,
+                                     0x4e2, 0x4ed, 0x4f6, 0x4fc, 0x4fd, 0x4fe, 0x4ff, 0x500};
     int i, n = 88200;
     printf("defaults / stability\n");
     for (i = 0; sp_fx_grp_mod[i]; i++) {}
-    CHECK(i == 11, "table has %d entries", i);
-    for (i = 0; i < 11; i++) {
+    CHECK(i == 17, "table has %d entries", i);
+    for (i = 0; i < 17; i++) {
         const sp_fx_vt *vt = find(ids[i]);
         float *b;
         void *st;
@@ -186,9 +186,8 @@ static void test_auto_pan(void)
 }
 
 /* Stereo Chorus, Level 0 -> output = input. AM, Depth 0 -> identity. */
-static void test_identity(uint32_t id, const float *raw, const char *what)
+static void test_same(const sp_fx_vt *vt, const float *raw, const char *what)
 {
-    const sp_fx_vt *vt = find(id);
     int n = 8192, i;
     float *b = noise_buf(n, 0.5f), *ref = noise_buf(n, 0.5f), d = 0;
     void *st = open_fx(vt, raw);
@@ -199,6 +198,11 @@ static void test_identity(uint32_t id, const float *raw, const char *what)
     vt->destroy(st);
     free(b);
     free(ref);
+}
+
+static void test_identity(uint32_t id, const float *raw, const char *what)
+{
+    test_same(find(id), raw, what);
 }
 
 /* AM: modulation m = y g + 1 - g stays within [1 - 2g, 1] (identical on L/R). */
@@ -321,6 +325,285 @@ static void test_leslie(void)
     free(b);
 }
 
+/* 0x4f6 Leslie 147: transparent without the vpa tables; with them, Fast
+ * differs from Stop, the output is finite and bounded, a 1..3 frame block
+ * tail runs, and reset equals a fresh instance (default Speed). */
+static void test_leslie147(void)
+{
+    const sp_fx_vt *vt = find(0x4f6);
+    float r0[4] = {64, 64, 64, 0}, r2[4] = {64, 64, 64, 2};
+    int n = 44100, i, same = 1;
+    float *a = noise_buf(n, 0.3f), *b = noise_buf(n, 0.3f), *c = noise_buf(n, 0.3f), d = 0;
+    void *s0, *s1;
+    printf("leslie 147\n");
+    s0 = open_fx(vt, r0);
+    run(vt, s0, a, n);
+    for (i = 0; i < 2 * n; i++) same &= a[i] == c[i];
+    if (same) {
+        printf("  tables not available (SP_TEST_VPA unset): transparent\n");
+        vt->destroy(s0);
+        free(a);
+        free(b);
+        free(c);
+        return;
+    }
+    s1 = open_fx(vt, r2);
+    run(vt, s1, b, n);
+    for (i = 0; i < 2 * n; i++) if (fabsf(a[i] - b[i]) > d) d = fabsf(a[i] - b[i]);
+    CHECK(d > 1e-3f, "speed has no effect");
+    CHECK(finite_all(a, n) && finite_all(b, n), "non finite");
+    CHECK(peak(b, n) < 8.0f, "peak %g", peak(b, n));
+    vt->process(s1, b, 3);
+    CHECK(finite_all(b, 3), "tail block not finite");
+    /* reset jumps to the current Speed (no glide): compare at the default
+     * Speed, which a fresh instance also starts at */
+    vt->destroy(s0);
+    vt->destroy(s1);
+    s0 = open_fx(vt, NULL);
+    run(vt, s0, a, n);
+    memcpy(b, c, sizeof(float) * 2 * n);
+    vt->reset(s0);
+    run(vt, s0, b, n);
+    memcpy(a, c, sizeof(float) * 2 * n);
+    s1 = open_fx(vt, NULL);
+    run(vt, s1, a, n);
+    same = 1;
+    for (i = 0; i < 2 * n; i++) same &= a[i] == b[i];
+    CHECK(same, "reset differs from a fresh instance");
+    vt->destroy(s0);
+    vt->destroy(s1);
+    free(a);
+    free(b);
+    free(c);
+}
+
+/* Vibe Chorus, stereo, triangle at Rate 1 = 0 (1 Hz): a ramp on the right
+ * channel gives the delay directly (linear interpolation is exact on a
+ * ramp). Delay 1.138 .. 2.533 ms, peak a quarter period after the start;
+ * the left channel stays dry. Mono: both outputs equal. */
+static void test_vibe(void)
+{
+    const sp_fx_vt *vt = find(0x4fc);
+    static const float tri[5] = {1, 0, 64, 64, 1};
+    static const float mono[5] = {0, 64, 64, 64, 0};
+    const int n = 44100;
+    const float eps = 1e-4f;
+    float *b = (float *)malloc(sizeof(float) * 2 * n), dmin = 1e9f, dmax = 0.0f, dl = 0.0f;
+    void *st = open_fx(vt, tri);
+    int i, imax = 0;
+    printf("vibe chorus\n");
+    for (i = 0; i < n; i++) {
+        b[2 * i] = 0.25f;
+        b[2 * i + 1] = eps * (float)i;
+    }
+    run(vt, st, b, n);
+    for (i = 400; i < n; i++) {
+        float d = ((float)i - b[2 * i + 1] / eps) / FS * 1000.0f;
+        if (d < dmin) dmin = d;
+        if (d > dmax) { dmax = d; imax = i; }
+        if (fabsf(b[2 * i] - 0.25f) > dl) dl = fabsf(b[2 * i] - 0.25f);
+    }
+    printf("  delay %.4f .. %.4f ms, max at %d, left error %g\n", dmin, dmax, imax, dl);
+    CHECK(fabsf(dmin - 1.1378f) < 0.005f, "min delay %g", dmin);
+    CHECK(fabsf(dmax - 2.5334f) < 0.005f, "max delay %g", dmax);
+    CHECK(abs(imax - 11025) < 60, "max at %d", imax);
+    CHECK(dl == 0.0f, "left not dry %g", dl);
+    vt->destroy(st);
+    st = open_fx(vt, mono);
+    srand(7);
+    for (i = 0; i < 2 * n; i++) b[i] = (float)rand() / RAND_MAX - 0.5f;
+    run(vt, st, b, n);
+    dl = 0.0f;
+    for (i = 0; i < n; i++) if (b[2 * i] != b[2 * i + 1]) dl = 1.0f;
+    CHECK(dl == 0.0f, "mono outputs differ");
+    CHECK(finite_all(b, n), "mono non finite");
+    vt->destroy(st);
+    free(b);
+}
+
+/* Pedal Flanger: stable up to full Color, energy kept; LFO on, the two
+ * channels sweep half a cycle apart (L != R on identical inputs); Manual
+ * on stops the LFO (L == R); rate and sweep laws. */
+static void test_pedal_flanger(void)
+{
+    const sp_fx_vt *vt = find(0x500);
+    int n = 44100, c, i;
+    printf("pedal flanger\n");
+    for (c = 0; c < 3; c++) {
+        float raw[5] = {60, 100, c == 2 ? 127.0f : 0.0f, c ? 128.0f : 0.0f, 0};
+        float *b = noise_buf(n, 0.5f), *ref = noise_buf(n, 0.5f);
+        double ei = 0, eo = 0, dlr = 0;
+        void *st = open_fx(vt, raw);
+        for (i = 0; i < n; i++) b[2 * i + 1] = b[2 * i];
+        run(vt, st, b, n);
+        for (i = 0; i < n; i++) {
+            ei += (double)ref[2 * i] * ref[2 * i];
+            eo += (double)b[2 * i] * b[2 * i];
+            dlr += fabs((double)b[2 * i] - b[2 * i + 1]);
+        }
+        CHECK(finite_all(b, n), "case %d non finite", c);
+        CHECK(eo < ei * 4.0 && eo > ei * 0.1, "case %d energy ratio %g", c, eo / ei);
+        if (c == 2) CHECK(dlr / n < 1e-6, "manual: L != R (%g)", dlr / n);
+        else CHECK(dlr / n > 1e-3, "case %d L == R", c);
+        printf("  case %d energy ratio %.3f, mean |L-R| %.5f\n", c, eo / ei, dlr / n);
+        vt->destroy(st);
+        free(b);
+        free(ref);
+    }
+    CHECK(fabsf(vt->law(0, 0.0f) - 0.04255f) < 1e-4f && fabsf(vt->law(0, 1.0f) - 6.2893f) < 1e-3f,
+          "rate law %g..%g", vt->law(0, 0.0f), vt->law(0, 1.0f));
+    CHECK(fabsf(vt->law(1, 0.0f) - 0.547f) < 1e-3f && fabsf(vt->law(1, 1.0f) - 5.711f) < 1e-3f,
+          "sweep law %g..%g", vt->law(1, 0.0f), vt->law(1, 1.0f));
+}
+
+/* Small Phazer: both modes stable, energy kept, the two channels sweep in
+ * opposite phase (L != R on identical inputs), the rate moves the sweep. */
+static void test_small_phazer(void)
+{
+    const sp_fx_vt *vt = find(0x4ff);
+    int n = 44100, mode, i;
+    printf("small phazer\n");
+    for (mode = 0; mode < 2; mode++) {
+        float raw[2] = {(float)mode, 100};
+        float *b = noise_buf(n, 0.5f), *ref = noise_buf(n, 0.5f);
+        double ei = 0, eo = 0, dlr = 0;
+        void *st = open_fx(vt, raw);
+        for (i = 0; i < n; i++) b[2 * i + 1] = b[2 * i];
+        run(vt, st, b, n);
+        for (i = 0; i < n; i++) {
+            ei += (double)ref[2 * i] * ref[2 * i];
+            eo += (double)b[2 * i] * b[2 * i];
+            dlr += fabs((double)b[2 * i] - b[2 * i + 1]);
+        }
+        CHECK(finite_all(b, n), "mode %d non finite", mode);
+        /* mode 1 stages are not all-pass: up to x3 toward Nyquist, white
+         * noise comes out about +7 dB (music near 0 dB) */
+        CHECK(eo < ei * (mode ? 8.0 : 1.5) && eo > ei * 0.2, "mode %d energy ratio %g", mode, eo / ei);
+        CHECK(dlr / n > 1e-3, "mode %d L == R", mode);
+        printf("  mode %d energy ratio %.3f, mean |L-R| %.4f\n", mode, eo / ei, dlr / n);
+        CHECK(fabsf(vt->law(1, 0.0f) - 0.0711f) < 1e-3f && vt->law(1, 1.0f) > 13.4f, "rate law %g..%g",
+              vt->law(1, 0.0f), vt->law(1, 1.0f));
+        vt->destroy(st);
+        free(b);
+        free(ref);
+    }
+}
+
+/* Vibe Pedal: both options stable, energy near unity, the two channels
+ * sweep in opposite phase, vibrato (wet only) differs from chorus. */
+static void test_vibe_pedal(void)
+{
+    const sp_fx_vt *vt = find(0x4fe);
+    int n = 44100, opt, i;
+    float *out[2];
+    double d = 0;
+    printf("vibe pedal\n");
+    for (opt = 0; opt < 2; opt++) {
+        float raw[3] = {64, 32, (float)opt};
+        float *b = noise_buf(n, 0.5f), *ref = noise_buf(n, 0.5f);
+        double ei = 0, eo = 0, dlr = 0;
+        void *st = open_fx(vt, raw);
+        for (i = 0; i < n; i++) b[2 * i + 1] = b[2 * i];
+        run(vt, st, b, n);
+        for (i = 0; i < n; i++) {
+            ei += (double)ref[2 * i] * ref[2 * i];
+            eo += (double)b[2 * i] * b[2 * i];
+            dlr += fabs((double)b[2 * i] - b[2 * i + 1]);
+        }
+        CHECK(finite_all(b, n), "option %d non finite", opt);
+        CHECK(eo < ei * 3.0 && eo > ei * 0.3, "option %d energy ratio %g", opt, eo / ei);
+        CHECK(dlr / n > 1e-3, "option %d L == R", opt);
+        printf("  option %d energy ratio %.3f, mean |L-R| %.4f\n", opt, eo / ei, dlr / n);
+        vt->destroy(st);
+        free(ref);
+        out[opt] = b;
+    }
+    for (i = 0; i < n; i++) d += fabs((double)out[0][2 * i] - out[1][2 * i]);
+    CHECK(d / n > 1e-3, "chorus == vibrato");
+    CHECK(fabsf(vt->law(1, 0.0f) - 1.0f) < 1e-6f && fabsf(vt->law(1, 1.0f) - 8.0f) < 1e-6f, "rate law %g..%g",
+          vt->law(1, 0.0f), vt->law(1, 1.0f));
+    free(out[0]);
+    free(out[1]);
+}
+
+/* Lamp Tremolo: on a constant input the gain stays in [0.1718, 1] at full
+ * depth, both channels equal, depth 0 is the identity, rate law 0.5..10 Hz. */
+static void test_lamp_tremolo(void)
+{
+    const sp_fx_vt *vt = find(0x4fd);
+    int n = 44100, i, rise = 0;
+    float raw[2] = {66, 127}, raw0[2] = {66, 0};
+    float *b = (float *)malloc(sizeof(float) * 2 * n);
+    float lo = 2.0f, hi = -1.0f, dlr = 0.0f, d0 = 0.0f;
+    void *st;
+    printf("lamp tremolo\n");
+    for (i = 0; i < 2 * n; i++) b[i] = 1.0f;
+    st = open_fx(vt, raw);
+    run(vt, st, b, n);
+    for (i = 0; i < n; i++) {
+        if (b[2 * i] < lo) lo = b[2 * i];
+        if (b[2 * i] > hi) hi = b[2 * i];
+        dlr += fabsf(b[2 * i] - b[2 * i + 1]);
+        if (i > 0 && b[2 * i - 2] < 0.6f && b[2 * i] >= 0.6f) rise++;
+    }
+    CHECK(finite_all(b, n), "non finite");
+    CHECK(lo > 0.170f && lo < 0.18f && hi > 0.99f && hi <= 1.0f, "gain range %g..%g", lo, hi);
+    CHECK(dlr == 0.0f, "L != R (%g)", dlr);
+    CHECK(rise == 3, "%d cycles in 1 s at 3 Hz", rise);
+    printf("  gain %.4f..%.4f, %d cycles / s\n", lo, hi, rise);
+    vt->destroy(st);
+    for (i = 0; i < 2 * n; i++) b[i] = 1.0f;
+    st = open_fx(vt, raw0);
+    run(vt, st, b, n);
+    for (i = 0; i < 2 * n; i++) d0 += fabsf(b[i] - 1.0f);
+    CHECK(d0 == 0.0f, "depth 0 not identity (%g)", d0);
+    vt->destroy(st);
+    CHECK(fabsf(vt->law(0, 0.0f) - 0.5f) < 1e-6f && fabsf(vt->law(0, 1.0f) - 10.0f) < 1e-6f, "rate law %g..%g",
+          vt->law(0, 0.0f), vt->law(0, 1.0f));
+    free(b);
+}
+
+/* Amp Sim (0x4f3, grp_filt): mono out on both channels, bypass = (L + R) / 2,
+ * RMS of a 440 Hz sine (amplitude 0.3 on L only) per amp model with the 4x12
+ * cabinet. Reference RMS from the original effect (same input, bit-exact port). */
+extern const sp_fx_vt sp_fx_amp_sim;
+static void test_amp_sim(void)
+{
+    static const double ref[5] = {0.106066, 0.084845, 0.436620, 0.489654, 0.307925};
+    const sp_fx_vt *vt = &sp_fx_amp_sim;
+    int n = 22050, i, m;
+    float raw[8] = {0, 64, 64, 64, 64, 128, 128, 0};
+    float *b = (float *)malloc(sizeof(float) * 2 * n);
+    void *st;
+    printf("amp sim\n");
+    for (m = 0; m < 5; m++) {
+        double e = 0.0, dlr = 0.0, dby = 0.0;
+        raw[0] = (float)m;
+        raw[7] = m ? 3.0f : 0.0f;
+        for (i = 0; i < n; i++) {
+            b[2 * i] = 0.3f * (float)sin(2.0 * M_PI * 440.0 * i / FS);
+            b[2 * i + 1] = 0.0f;
+        }
+        st = open_fx(vt, raw);
+        run(vt, st, b, n);
+        for (i = 0; i < n; i++) {
+            e += (double)b[2 * i] * b[2 * i];
+            dlr += fabs((double)b[2 * i] - b[2 * i + 1]);
+            if (m == 0) dby += fabs(b[2 * i] - 0.15 * sin(2.0 * M_PI * 440.0 * i / FS));
+        }
+        e = sqrt(e / n);
+        CHECK(finite_all(b, n), "model %d non finite", m);
+        CHECK(dlr == 0.0, "model %d L != R (%g)", m, dlr);
+        CHECK(fabs(e - ref[m]) <= 2e-3 * ref[m], "model %d rms %.6f, expected %.6f", m, e, ref[m]);
+        if (m == 0) CHECK(dby < 1e-3, "bypass not (L + R) / 2 (%g)", dby);
+        printf("  model %d rms %.6f\n", m, e);
+        vt->destroy(st);
+    }
+    free(b);
+}
+
+extern const sp_fx_vt sp_fx_small_phazer, sp_fx_vibe_pedal, sp_fx_lamp_tremolo, sp_fx_amp_sim;
+
 int main(void)
 {
     static const float cho0[3] = {127, 36, 0};
@@ -337,6 +620,21 @@ int main(void)
     test_phaser();
     test_multi_chorus();
     test_leslie();
+    test_leslie147();
+    test_vibe();
+    test_pedal_flanger();
+    if (getenv("SP_TEST_VPA") && *getenv("SP_TEST_VPA")) {
+        test_small_phazer();
+        test_vibe_pedal();
+        test_lamp_tremolo();
+        test_amp_sim();
+    } else {    /* their curves are not shipped: transparent without the file */
+        static const float raw[8] = {1, 100, 64, 64, 64, 64, 100, 1};
+        test_same(&sp_fx_small_phazer, raw, "small phazer without its curve");
+        test_same(&sp_fx_vibe_pedal, raw, "vibe pedal without its curve");
+        test_same(&sp_fx_lamp_tremolo, raw, "lamp tremolo without its curve");
+        test_same(&sp_fx_amp_sim, raw, "amp sim without its curves");
+    }
     printf(g_fail ? "FAILED (%d)\n" : "PASSED\n", g_fail);
     return g_fail != 0;
 }

@@ -1,4 +1,4 @@
-/* sp_fx_overdrive.c - Overdrive (effect id 0x4ec), public edition.
+/* sp_fx_overdrive.c - Overdrive (effect id 0x4ec).
  *
  * Clean-room: handoff/specs_pub/0x4ec_overdrive.md.
  * Per channel: second-order high-pass "gain" filter -> sine knee clipper

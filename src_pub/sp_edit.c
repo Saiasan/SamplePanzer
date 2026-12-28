@@ -1,4 +1,4 @@
-/* sp_edit.c - SamplePanzer public edition, preset editor (lot P3-L5).
+/* sp_edit.c - SamplePanzer, preset editor (lot P3-L5).
  *
  * Clean-room: handoff/specs_pub/engine_edit.md only. See sp_edit.h.
  *
@@ -13,9 +13,12 @@
  * read them (amp/mod envelopes, filter, LFO).
  */
 #include "sp_edit.h"
+#include "ui_pitchk.h"
 #include "ui_env.h"
 #include "ui_fmt.h"
 #include "ui_keys.h"
+#include "ui_filter3.h"
+#include "fmt_engine.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -73,7 +76,7 @@ static const ed_def_t k_def[SP_ED_COUNT] = {
     {"mod_r", K_HDR, -63, 63, 0, 0, 0},
     {"lfo_shape", K_HDR, 0, 5, 0, 0, 0},
     {"lfo_rate", K_HDR, -63, 63, 0, 0, 0},
-    {"lfo_depth", K_HDR, -64, 63, 0, 0, 0},
+    {"lfo_depth", K_HDR, -64, 1100, 0, 0, 0},
     {"lfo_delay", K_HDR, -63, 63, 0, 0, 0},
     {"lfo_free", K_HDR, 0, 2, 0, 0, 0},
     {"env2_filter", K_STD, -100, 100, 5, 4, 0.1f},
@@ -85,19 +88,19 @@ static const ed_def_t k_def[SP_ED_COUNT] = {
     {"vel_env2s", K_STD, -60, 60, 1, 24, 1.0f},   /* dest 24: stored, not read */
     {"vel_lfo", K_STD, -100, 100, 1, 7, 0.2f},
     {"vel_res", K_STD, -100, 100, 1, 5, 0.1f},
-    {"lfo_level", K_STD, -60, 60, 2, 3, 1.0f},
-    {"lfo_pitch", K_STD, -240, 240, 2, 0, 0.1f / 12.0f},
-    {"lfo_filter", K_STD, -100, 100, 2, 4, 0.1f},
-    {"lfo2_level", K_STD, -60, 60, 3, 3, 1.0f},
-    {"lfo2_pitch", K_STD, -240, 240, 3, 0, 0.1f / 12.0f},
-    {"lfo2_filter", K_STD, -100, 100, 3, 4, 0.1f},
+    {"lfo_level", K_STD, -60, 1100000, 2, 3, 1.0f},
+    {"lfo_pitch", K_STD, -480, 1100000, 2, 0, 0.1f / 12.0f},
+    {"lfo_filter", K_STD, -100, 1100000, 2, 4, 0.1f},
+    {"lfo2_level", K_STD, -60, 1100000, 3, 3, 1.0f},
+    {"lfo2_pitch", K_STD, -480, 1100000, 3, 0, 0.1f / 12.0f},
+    {"lfo2_filter", K_STD, -100, 1100000, 3, 4, 0.1f},
     {"lfo2_pan", K_STD, -60, 60, 3, 8, 1.0f / 60.0f},
     {"vmode", K_STORE, 0, 4, 0, 0, 0},
     {"ptime", K_STORE, -63, 63, 0, 0, 0},
     {"pcurve", K_STORE, -90, 200, 0, 0, 0},
     {"lfo2_shape", K_STORE, 0, 5, 0, 0, 0},
     {"lfo2_rate", K_STORE, -63, 63, 0, 0, 0},
-    {"lfo2_depth", K_STORE, -100, 100, 0, 0, 0},
+    {"lfo2_depth", K_STORE, -100, 1100, 0, 0, 0},
     {"part_transp", K_NOTE, -48, 48, 0, 0, 0},
     {"key_lo", K_NOTE, 0, 127, 0, 0, 0},
     {"key_hi", K_NOTE, -127, 0, 0, 0, 0},
@@ -105,7 +108,56 @@ static const ed_def_t k_def[SP_ED_COUNT] = {
     {"vel_hi", K_NOTE, -126, 0, 0, 0, 0},
     {"lfo_sync", K_HDR, 0, 1, 0, 0, 0},
     {"lfo2_sync", K_STORE, 0, 1, 0, 0, 0},
+    {"ftype3", K_HDR, 0, UI_F3_N - 1, 0, 0, 0},
+    {"slope3", K_HDR, 0, UI_S3_N - 1, 0, 0, 0},
+    {"lfo_phase", K_STORE, -180, 180, 0, 0, 0},
+    {"lfo_fade", K_STORE, -63, 63, 0, 0, 0},
+    {"cut3", K_HDR, 0, 127, 0, 0, 0},
 };
+
+/* region engine UI order (src_fmt/fmt_engine.h FMT_UI_*) */
+static const int k_fe_map[FMT_UI_L1SYNC_HZ] = {
+    SP_ED_TRANSPOSE, SP_ED_FINE, SP_ED_VOLUME, SP_ED_CUTOFF, SP_ED_RESO, SP_ED_FTYPE, SP_ED_SLOPE,
+    SP_ED_AMP_A, SP_ED_AMP_H, SP_ED_AMP_D, SP_ED_AMP_S, SP_ED_AMP_R,
+    SP_ED_MOD_A, SP_ED_MOD_H, SP_ED_MOD_D, SP_ED_MOD_S, SP_ED_MOD_R,
+    SP_ED_LFO_SHAPE, SP_ED_LFO_RATE, SP_ED_LFO_DEPTH, SP_ED_LFO_DELAY, SP_ED_LFO_FREE,
+    SP_ED_ENV2_FILTER, SP_ED_ENV2_PITCH, SP_ED_BENDER, SP_ED_VEL_AMP, SP_ED_VEL_FILTER,
+    SP_ED_VEL_PITCH, SP_ED_VEL_ENV2S, SP_ED_VEL_LFO, SP_ED_VEL_RES,
+    SP_ED_LFO_LEVEL, SP_ED_LFO_PITCH, SP_ED_LFO_FILTER,
+    SP_ED_LFO2_LEVEL, SP_ED_LFO2_PITCH, SP_ED_LFO2_FILTER, SP_ED_LFO2_PAN,
+    SP_ED_LFO2_SHAPE, SP_ED_LFO2_RATE, SP_ED_LFO2_DEPTH,
+    SP_ED_VMODE, SP_ED_PTIME, SP_ED_PCURVE };
+
+void sp_edit_fmt_ui(const sp_edit_t *e, float bpm, float ref_cut, float *u)
+{
+    const float *v = e->v;
+    int i;
+    for (i = 0; i < FMT_UI_L1SYNC_HZ; i++) u[i] = v[k_fe_map[i]];
+    u[FMT_UI_L1SYNC_HZ] = v[SP_ED_LFO_SYNC] != 0.0f && bpm > 0.0f ? ui_lfo_sync_hz((int)v[SP_ED_LFO_RATE], bpm) : 0.0f;
+    u[FMT_UI_L2SYNC_HZ] = v[SP_ED_LFO2_SYNC] != 0.0f && bpm > 0.0f ? ui_lfo_sync_hz((int)v[SP_ED_LFO2_RATE], bpm) : 0.0f;
+    u[FMT_UI_FTYPE3] = v[SP_ED_FTYPE3];
+    u[FMT_UI_SLOPE3] = v[SP_ED_SLOPE3];
+    u[FMT_UI_LPHASE] = v[SP_ED_LFO_PHASE];
+    u[FMT_UI_LFADE] = v[SP_ED_LFO_FADE];
+    u[FMT_UI_CUTOFF] = (float)ui_cut_steps((int)v[SP_ED_CUT3], v[SP_ED_CUTOFF], ref_cut);
+}
+
+/* An edit in knob steps (LFO amounts: ui_pitchk.h). */
+static float units(int idx, float v)
+{
+    return ui_amt_units(v, k_def[idx].step == 1.0f ? 1 : 10);
+}
+
+/* FMT_UI index of an edit, -1 none */
+static int fe_index(int idx)
+{
+    int i;
+    if (idx == SP_ED_LFO_PHASE) return FMT_UI_LPHASE;
+    if (idx == SP_ED_LFO_FADE) return FMT_UI_LFADE;
+    for (i = 0; i < FMT_UI_L1SYNC_HZ; i++)
+        if (k_fe_map[i] == idx) return i;
+    return -1;
+}
 
 int sp_edit_index(const char *key)
 {
@@ -225,10 +277,11 @@ static void header_laws(uint32_t *w, const sp_edit_t *e)
     if (c >= FILTER_OFF_HZ) {
         /* a filter that is off turns on when the cutoff is lowered or a type
          * or slope is forced (2) */
-        if (v[SP_ED_CUTOFF] < 0.0f || v[SP_ED_FTYPE] != 0.0f || v[SP_ED_SLOPE] != 0.0f)
+        if (v[SP_ED_CUTOFF] < 0.0f || v[SP_ED_FTYPE] != 0.0f || v[SP_ED_SLOPE] != 0.0f ||
+            ui_f3_st2_type((int)v[SP_ED_FTYPE3]) >= 0 || v[SP_ED_SLOPE3] != 0.0f)
             setf(w, W_CUTOFF, 20000.0f * oct(v[SP_ED_CUTOFF] < 0.0f ? v[SP_ED_CUTOFF] : 0.0f, 8.0f));
     } else if (v[SP_ED_CUTOFF] != 0.0f) {
-        setf(w, W_CUTOFF, clampf(c * oct(v[SP_ED_CUTOFF], 8.0f), 40.0f, 40000.0f));
+        setf(w, W_CUTOFF, clampf(c * oct(v[SP_ED_CUTOFF], 8.0f), 20.0f, 40000.0f));
     }
     if (v[SP_ED_RESO] != 0.0f)   /* knob law of the original (src_ui/ui_fmt.h) */
         setf(w, W_RESO, (float)ui_res_edit(getf(w, W_RESO), (int)v[SP_ED_RESO]));
@@ -236,6 +289,10 @@ static void header_laws(uint32_t *w, const sp_edit_t *e)
      * 1/2/4 there) [INFERE] */
     if (v[SP_ED_FTYPE] != 0.0f) w[W_FTYPE] = (uint32_t)(v[SP_ED_FTYPE] - 1.0f);
     if (v[SP_ED_SLOPE] != 0.0f) w[W_SLOPE] = slope_of[(int)v[SP_ED_SLOPE] & 3];
+    /* 0.2.6 type and slope over the ones above: family, poles 1/2/4 */
+    if (ui_f3_st2_type((int)v[SP_ED_FTYPE3]) >= 0) w[W_FTYPE] = (uint32_t)ui_f3_st2_type((int)v[SP_ED_FTYPE3]);
+    if (ui_s3_st2_topo((int)v[SP_ED_SLOPE3])) w[W_SLOPE] = ui_s3_st2_topo((int)v[SP_ED_SLOPE3]);
+    if ((int)v[SP_ED_FTYPE3] == UI_F3_OFF) { setf(w, W_CUTOFF, FILTER_OFF_HZ); w[W_FTYPE] = 0; w[W_SLOPE] = 1; }
     env_laws(w, W_AMP_A, &v[SP_ED_AMP_A]);
     env_laws(w, W_MOD_A, &v[SP_ED_MOD_A]);
     if (v[SP_ED_LFO_SHAPE] != 0.0f) w[W_LFO_SHP] = (uint32_t)(v[SP_ED_LFO_SHAPE] - 1.0f);
@@ -245,9 +302,9 @@ static void header_laws(uint32_t *w, const sp_edit_t *e)
             setf(w, W_LFO_RT, clampf(ui_lfo_sync_hz((int)v[SP_ED_LFO_RATE], e->bpm), 0.01f, 50.0f));
     } else if (v[SP_ED_LFO_RATE] != 0.0f)
         setf(w, W_LFO_RT, clampf(getf(w, W_LFO_RT) * oct(v[SP_ED_LFO_RATE], 8.0f), 0.01f, 50.0f));
-    if (v[SP_ED_LFO_DELAY] != 0.0f) setf(w, W_LFO_DL, env_time(getf(w, W_LFO_DL), v[SP_ED_LFO_DELAY]));
+    if (v[SP_ED_LFO_DELAY] != 0.0f) setf(w, W_LFO_DL, (float)ui_delay_edit(getf(w, W_LFO_DL), (int)v[SP_ED_LFO_DELAY]));
     if (v[SP_ED_LFO_DEPTH] != 0.0f)
-        setf(w, W_LFO_DP, getf(w, W_LFO_DP) * (v[SP_ED_LFO_DEPTH] + 64.0f) / 64.0f);
+        setf(w, W_LFO_DP, (float)ui_depth_edit(getf(w, W_LFO_DP), (int)v[SP_ED_LFO_DEPTH]));
     if (v[SP_ED_LFO_FREE] == 1.0f) w[SP_FXR_FLAGS_W] &= ~1u;
     else if (v[SP_ED_LFO_FREE] == 2.0f) w[SP_FXR_FLAGS_W] |= 1u;
 }
@@ -317,7 +374,7 @@ static int edit_record(sp_fx_record_t *d, const sp_fx_record_t *r, const sp_edit
         int j;
         for (j = 0; j < SP_ED_COUNT; j++) {
             if (k_def[j].kind != K_STD || e->v[j] == 0.0f) continue;
-            put_entry(w + i, (uint32_t)k_def[j].src, (uint32_t)k_def[j].dst, e->v[j] * k_def[j].step);
+            put_entry(w + i, (uint32_t)k_def[j].src, (uint32_t)k_def[j].dst, units(j, e->v[j]) * k_def[j].step);
             i += SP_FXR_ENT_WORDS;
         }
     }
@@ -329,6 +386,8 @@ static int edit_record(sp_fx_record_t *d, const sp_fx_record_t *r, const sp_edit
     d->from_v101 = r ? r->from_v101 : 0;
     return 0;
 }
+
+static const sp_fx_record_t *rec0(const sp_preset_t *p);
 
 void sp_edit_view_free(sp_preset_t *v)
 {
@@ -346,8 +405,15 @@ sp_preset_t *sp_edit_view(const sp_edit_t *e, const sp_preset_t *src)
     sp_preset_t *v;
     uint32_t i, nrec, orphan = 0;
     int need_synth;
+    sp_edit_t rel;
     if (!e || !src || !src->layers || src->nlayer == 0 || !sp_edit_has_view(e)) return NULL;
     nrec = src->fxrec ? src->nfxrec : 0;
+    if (e->v[SP_ED_CUT3] != 0.0f) {   /* one interval for every layer */
+        const sp_fx_record_t *r0 = rec0(src);
+        rel = *e;
+        rel.v[SP_ED_CUTOFF] = (float)ui_cut_steps((int)e->v[SP_ED_CUT3], 0.0, r0 ? sp_fxr_f(r0, W_CUTOFF) : 0.0f);
+        e = &rel;
+    }
     for (i = 0; i < src->nlayer; i++)
         if (src->layers[i].fx_index >= nrec) orphan++;
     /* a layer without a record needs one for the knobs or the tune */
@@ -469,22 +535,52 @@ static float std_amount(const sp_preset_t *p, int src, int dst)
     return 0.0f;
 }
 
+int sp_edit_cut_knob(const sp_edit_t *e, const sp_preset_t *p)
+{
+    float c = 0.0f, old = e->v[SP_ED_CUTOFF];
+    const sp_fx_record_t *r;
+    if (e->v[SP_ED_CUT3] != 0.0f) return (int)e->v[SP_ED_CUT3] - 64;
+    if (p && p->fmt_base) c = ((const fmt_base_t *)p->fmt_base)->cutoff;
+    else if ((r = rec0(p)) != NULL) { c = sp_fxr_f(r, W_CUTOFF); old = 0.0f; }   /* the view already has it */
+    if (!(c > 0.0f) || c >= FILTER_OFF_HZ) c = 20000.0f;
+    return ui_cut_knob(c * oct(old, 8.0f));
+}
+
+float sp_edit_amount(const sp_preset_t *p, int idx)
+{
+    if (!p || idx < 0 || idx >= SP_ED_COUNT || k_def[idx].kind != K_STD) return 0.0f;
+    if (p->fmt_base) return fmt_edit_amount((const fmt_base_t *)p->fmt_base, fe_index(idx));
+    return std_amount(p, k_def[idx].src, k_def[idx].dst) / k_def[idx].step * (k_def[idx].step == 1.0f ? 1.0f : 0.1f);
+}
+
 int sp_edit_display(const sp_edit_t *e, int idx, const sp_preset_t *p, char *buf, int len)
 {
     /* names of the original, in the order of the stored field (value 1.. =
      * field 0..); 0 keeps the preset */
     static const char *slopes[4] = {"PRESET", "6", "12", "24"};
-    static const char *frees[3] = {"PRESET", "RETRIG", "FREE"};
     float v;
     char nb[8];
     int n = 0;
     if (!e || idx < 0 || idx >= SP_ED_COUNT || !buf || len <= 0) return 0;
     v = e->v[idx];
     buf[0] = 0;
+    if (p && p->fmt_base && fe_index(idx) >= 0) {   /* 0.2.6: ST3 / SF2 / SFZ values */
+        float u[FMT_UI_N];
+        sp_edit_fmt_ui(e, 0.0f, ((const fmt_base_t *)p->fmt_base)->cutoff, u);
+        /* a synced rate shows its division (below) */
+        if (e->v[SP_ED_LFO_SYNC] != 0.0f) u[FMT_UI_L1SYNC_HZ] = 1.0f;
+        if (e->v[SP_ED_LFO2_SYNC] != 0.0f) u[FMT_UI_L2SYNC_HZ] = 1.0f;
+        n = fmt_edit_display((const fmt_base_t *)p->fmt_base, u, fe_index(idx), buf, len);
+        if (n >= 0) return out(buf, len, n);
+        if (idx == SP_ED_LFO_RATE && e->v[SP_ED_LFO_SYNC] != 0.0f)
+            return out(buf, len, snprintf(buf, (size_t)len, "%s", UI_DIV_N[ui_lfo_div((int)v)]));
+    }
+    if (idx == SP_ED_LFO_PHASE || idx == SP_ED_LFO_FADE)   /* no SP equivalent */
+        return out(buf, len, snprintf(buf, (size_t)len, "-"));
     if (k_def[idx].kind == K_STD) {
         /* preset amount + edit, in knob units; shown without unit or sign
          * like the original (engine_edit.md 6) */
-        float t = std_amount(p, k_def[idx].src, k_def[idx].dst) / k_def[idx].step + v;
+        float t = std_amount(p, k_def[idx].src, k_def[idx].dst) / k_def[idx].step + units(idx, v);
         switch (idx) {
         case SP_ED_BENDER: case SP_ED_VEL_LFO: case SP_ED_LFO2_PAN:
             n = snprintf(buf, (size_t)len, "%.0f", t); break;
@@ -516,16 +612,28 @@ int sp_edit_display(const sp_edit_t *e, int idx, const sp_preset_t *p, char *buf
     }
     case SP_ED_RESO: {   /* stored value 0.0 .. 40.0 */
         const sp_fx_record_t *r = rec0(p);
-        if (r) n = ui_fmt_vres(buf, len, ui_res_edit(sp_fxr_f(r, W_RESO), (int)v));
+        if (r) n = ui_fmt_vres(buf, len, sp_fxr_f(r, W_RESO));   /* the view already has the edit */
         else n = snprintf(buf, (size_t)len, "%+d", (int)v);
         break;
     }
     case SP_ED_FTYPE:
         n = snprintf(buf, (size_t)len, "%s", v >= 1.0f && v <= 3.0f ? UI_FTYPE_NAMES[(int)v - 1] : "PRESET"); break;
     case SP_ED_SLOPE: n = snprintf(buf, (size_t)len, "%s", slopes[(int)v & 3]); break;
+    case SP_ED_FTYPE3: n = snprintf(buf, (size_t)len, "%s", UI_F3_NAMES[ui_f3_clamp((int)v)]); break;
+    case SP_ED_SLOPE3: {
+        int s = ui_s3_clamp((int)v);
+        if (!ui_f3_has_slope((int)e->v[SP_ED_FTYPE3])) { n = snprintf(buf, (size_t)len, "-"); break; }
+        n = snprintf(buf, (size_t)len, "%s", UI_S3_NAMES[rec0(p) && s == UI_S3_18 ? UI_S3_24 : s]);
+        break;
+    }
     case SP_ED_LFO_SHAPE: case SP_ED_LFO2_SHAPE:
         n = snprintf(buf, (size_t)len, "%s", v >= 1.0f && v <= 5.0f ? UI_LFO_WAVES[(int)v - 1] : "PRESET"); break;
-    case SP_ED_LFO_FREE: n = snprintf(buf, (size_t)len, "%s", frees[v >= 0.0f && v <= 2.0f ? (int)v : 0]); break;
+    case SP_ED_LFO_FREE: {   /* 0 = the preset's own switch */
+        const sp_fx_record_t *r = rec0(p);
+        if (v == 1.0f || v == 2.0f) n = snprintf(buf, (size_t)len, "%s", v == 2.0f ? "ON" : "OFF");
+        else n = snprintf(buf, (size_t)len, "%s", !r ? "PRESET" : (r->w[SP_FXR_FLAGS_W] & 1u) ? "PRE ON" : "PRE OFF");
+        break;
+    }
     case SP_ED_AMP_A: case SP_ED_AMP_H: case SP_ED_AMP_D: case SP_ED_AMP_R:
         n = disp_time(buf, len, p, W_AMP_A + (idx - SP_ED_AMP_A), v); break;
     case SP_ED_MOD_A: case SP_ED_MOD_H: case SP_ED_MOD_D: case SP_ED_MOD_R:
@@ -583,7 +691,7 @@ int sp_edit_display(const sp_edit_t *e, int idx, const sp_preset_t *p, char *buf
         break;
     }
     case SP_ED_LFO2_DEPTH:   /* preset channel LFO depth + v/100, x 100 */
-        if (p) n = snprintf(buf, (size_t)len, "%.0f", clampf(p->clfo_depth + v * 0.01f, 0.0f, 1.0f) * 100.0f);
+        if (p) n = snprintf(buf, (size_t)len, "%.0f", clampf(ui_depth2(p->clfo_depth, v * 0.01f), 0.0f, 1.0f) * 100.0f);
         else n = snprintf(buf, (size_t)len, "%+d %%", (int)v);
         break;
     case SP_ED_PCURVE: n = snprintf(buf, (size_t)len, "%.2f", (100 + (int)v) * 0.01); break;
@@ -598,7 +706,17 @@ int sp_edit_display(const sp_edit_t *e, int idx, const sp_preset_t *p, char *buf
 
 /* ---- envelope picture (engine_edit.md 6) -------------------------------- */
 
-int sp_edit_envw(const sp_preset_t *p, const char *key, int *outv)
+int sp_edit_lfo_free_on(const sp_edit_t *e, const sp_preset_t *p)
+{
+    const sp_fx_record_t *r;
+    if (e && e->v[SP_ED_LFO_FREE] == 2.0f) return 1;
+    if (e && e->v[SP_ED_LFO_FREE] == 1.0f) return 0;
+    if (p && p->fmt_base) return ((const fmt_base_t *)p->fmt_base)->lfo_free != 0;
+    r = rec0(p);
+    return r ? (int)(r->w[SP_FXR_FLAGS_W] & 1u) : 0;
+}
+
+int sp_edit_envw(const sp_edit_t *ed, const sp_preset_t *p, const char *key, int *outv)
 {
     /* shared picture (src_ui/ui_env.h), 64 columns */
     /* The host reads the 64 columns one key at a time: the picture is kept
@@ -614,16 +732,28 @@ int sp_edit_envw(const sp_preset_t *p, const char *key, int *outv)
     col = atoi(key + 9) - 1;
     if (col < 0 || col > 63) return 0;
     *outv = 0;
+    e = key[5] == 'a' ? 0 : 1;
+    part = key[7] == 'h' ? 0 : key[7] == 'l' ? 1 : 2;
+    if (p && p->fmt_base && ed) {   /* 0.2.6: ST3 / SF2 / SFZ envelopes */
+        float u[FMT_UI_N], q[5];
+        sp_edit_fmt_ui(ed, 0.0f, 0.0f, u);
+        fmt_base_env((const fmt_base_t *)p->fmt_base, u, e, q);
+        in[0] = q[0];
+        in[1] = q[1];
+        in[2] = q[2];
+        in[3] = 1.0f + q[3];
+        in[4] = q[4];
+        goto draw;
+    }
     r = rec0(p);
     if (!r) return 1;
-    e = key[5] == 'a' ? 0 : 1;
     a = e == 0 ? W_AMP_A : W_MOD_A;
-    part = key[7] == 'h' ? 0 : key[7] == 'l' ? 1 : 2;
     in[0] = sp_fxr_f(r, a + 0);
     in[1] = sp_fxr_f(r, a + 1);
     in[2] = sp_fxr_f(r, a + 2);
     in[3] = 1.0f + clampf(sp_fxr_f(r, a + 3), -1.0f, 0.0f);
     in[4] = sp_fxr_f(r, a + 4);
+draw:
     if (!cache[e].ok || memcmp(cache[e].in, in, sizeof in) != 0) {
         ui_env_columns(in[0], in[1], in[2], in[3], in[4], 64, cache[e].c[0], cache[e].c[1], cache[e].c[2]);
         memcpy(cache[e].in, in, sizeof in);

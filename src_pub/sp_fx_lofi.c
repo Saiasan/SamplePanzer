@@ -1,4 +1,4 @@
-/* sp_fx_lofi.c - Lo-Fi (effect id 0x4b9), public edition.
+/* sp_fx_lofi.c - Lo-Fi (effect id 0x4b9).
  *
  * Clean-room: handoff/specs_pub/0x4b9_lofi.md (recipe section 9).
  * Sine wavefolder sin(g x)/g -> resonant high-pass -> resonant low-pass

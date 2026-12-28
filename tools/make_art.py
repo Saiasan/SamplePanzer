@@ -418,13 +418,13 @@ def make_synth():
 
 
 def make_macro():
-    """MACRO sub-page: the four performance knobs, then an LCD with their texts."""
+    """MACRO sub-page: the performance knobs (8 for ST3), then an LCD with their texts."""
     im = canvas()
-    panel(im, 26, 100, 1228, 604, "MACRO", "PERFORMANCE CONTROLS  CC 12-15")
-    lcd(im, 70, 420, 1140, 250)
+    panel(im, 26, 100, 1228, 604, "MACRO", "PERFORMANCE CONTROLS")
+    lcd(im, 70, 510, 1140, 180)
     d = ImageDraw.Draw(im)
-    for i, m in enumerate("ABCD"):
-        text(d, 96, 464 + 56 * i, m, 22, RED, FONT_B, anchor="lm")
+    for i, m in enumerate("ABCDEFGH"):
+        text(d, (96, 662)[i // 4], 542 + 38 * (i % 4), m, 20, RED, FONT_B, anchor="lm")
     finish(im, "macro_bg.png")
 
 

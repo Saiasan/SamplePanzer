@@ -1,4 +1,4 @@
-/* sp_edit_fx.h - SamplePanzer public edition, FX page of the editor (P3-L5).
+/* sp_edit_fx.h - SamplePanzer, FX page of the editor (P3-L5).
  *
  * The FX page edits the insert slots of the played preset: effect type,
  * switch and knobs per slot. Edits are kept as overrides of the preset's
@@ -23,6 +23,7 @@ typedef struct {
     unsigned mask;                    /* bit i: raw[i] edited */
     float raw[SP_SLOT_KNOBS];
     int sync;                         /* BPM SYNC: -1 = as loaded, else 0/1 */
+    uint32_t div;                     /* divisions of the user (ui_fxsync.h mode bits), 0 = none */
 } sp_fxo_t;
 
 typedef struct {
@@ -55,6 +56,10 @@ void sp_fxedit_load(sp_fxedit_t *f, int slot, const char *text);
 int sp_fxedit_has_tempo(uint32_t id);
 /* Delay D. Time with BPM SYNC is a division (ui_keys.h): knob <-> raw. */
 int sp_fxedit_div_knob(const sp_fx_inst_t *in, int i);
+/* Choices of a knob (divisions of a synced one too) and the one in force,
+ * -1 = continuous; stored value of a choice. */
+int sp_fxedit_choice(const sp_fx_inst_t *in, int i, float bpm, int *n);
+float sp_fxedit_choice_raw(const sp_fx_inst_t *in, int i, int x);
 /* Choice knobs (delay mode, filter mode, models ..): stored value of a knob
  * position 0..127 and knob position of a stored value; other knobs unchanged. */
 float sp_fxedit_knob_raw(const sp_fx_inst_t *in, int i, int v);
@@ -66,6 +71,6 @@ int sp_fxedit_vis(const sp_fx_inst_t *in, int i);
 
 /* Knob name / value text of knob i of a live slot; 0 = nothing to show. */
 int sp_fxedit_pname(const sp_fx_chain_t *c, int slot, int i, char *buf, int len);
-int sp_fxedit_pdisplay(const sp_fx_chain_t *c, int slot, int i, char *buf, int len);
+int sp_fxedit_pdisplay(const sp_fx_chain_t *c, int slot, int i, float bpm, char *buf, int len);
 
 #endif /* SP_EDIT_FX_H */

@@ -4,7 +4,7 @@
 set -e
 cd "$(dirname "$0")/.."
 OUT="${TMPDIR:-/tmp}/test_sp_dsp.$$"
-gcc -std=gnu99 -O2 -ffast-math -Wall -Wextra -Isrc_pub tests_pub/test_sp_dsp.c src_pub/sp_dsp.c -lm -o "$OUT"
+gcc -std=gnu99 -O2 -ffast-math -Wall -Wextra -Isrc_pub -Isrc_ui tests_pub/test_sp_dsp.c src_pub/sp_dsp.c -lm -o "$OUT"
 "$OUT"
 rc=$?
 rm -f "$OUT" "$OUT.exe"

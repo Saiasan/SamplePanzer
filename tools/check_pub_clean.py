@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Clean-room audit of the public edition. Exit code 1 on any finding.
+"""Audit of the published sources. Exit code 1 on any finding.
 
 Scans src_pub/, vst_pub/ (text files) and the public tools for: addresses of
 the original program image (0x10xxxxxx), includes or paths reaching src/ or
@@ -19,13 +19,15 @@ def _r(t):
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
-SCAN = ["src_pub", "vst_pub", "src_ui", "tests_pub"]
-TOOLS = ["sync_pub_ui.py", "release_public.sh", "official_fix.py", "check_pub_clean.py", "test_port_pub.sh",
-         "make_art.py", "make_home.py", "make_layout.py", "make_params.py", "skin_only.sh", "export_public.py", "skin_focus_fix.py"]
+SCAN = ["src_pub", "vst_pub", "src_ui", "src_fmt", "tests_pub"]
+TOOLS = ["release_public.sh", "official_fix.py", "check_pub_clean.py", "test_port_pub.sh",
+         "make_art.py", "make_home.py", "make_layout.py", "make_params.py", "skin_only.sh", "skin_focus_fix.py", "make_test_sf2.py", "make_browser_images.py"]
 TEXT = (".c", ".h", ".json", ".conf", ".css", ".py", ".sh", ".md", ".txt")
 RULES = [
     ("image address", re.compile(r"0x10[0-9a-fA-F]{6}\b")),
+    ("image address ST3", re.compile(r"(0x|FUN_|DAT_|LAB_)18[0-9a-fA-F]{7}(?![0-9a-fA-F])|(?<![\w.])18(?=[0-9]*[a-fA-F])[0-9a-fA-F]{7}(?![\w.])")),
     ("internal source", re.compile(r"(\.\./src/|\"src/|\binternal/|handoff/notes|ghidra_out|x87rt)")),
+    ("other edition", re.compile(r"\b(internal|both|private|public) (edition|version)s?\b", re.I)),
     ("original class name", re.compile(r"\b(TSamplerEngine|CPolyInterpolator|CRA[A-Za-z]*PSTS|TChannelEffect\w*|vpa::)\b")),
     ("trademark", re.compile("(" + _r("Nzcyvghor|NzcyvGhor|Ivavylmre|FgbzcBQ") + ")")),   # D6: IK named only in the disclaimer
     ("personal path", re.compile("(" + _r("/u/ERN") + r"|(?<![\w$])[A-Za-z]:[/\\](" + _r("ERN|Onaxf|Fzcygaxpbai")

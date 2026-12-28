@@ -1,4 +1,4 @@
-/* sp_fx_crusher.c - Crusher (effect id 0x4ee), public edition.
+/* sp_fx_crusher.c - Crusher (effect id 0x4ee).
  *
  * Clean-room: handoff/specs_pub/0x4ee_crusher.md.
  * Bit reduction (mask on a 16-bit code), decimation by zero insertion,

@@ -1,4 +1,4 @@
-/* ui_browse.c - sound browser shared by both editions (ui_browse.h). */
+/* ui_browse.c - sound browser (ui_browse.h). */
 #include "ui_browse.h"
 
 #include <ctype.h>
@@ -23,6 +23,14 @@ static int tsel(const char *key, const char *pfx, int *on)
     return atoi(key + l);
 }
 
+const char *ui_browse_shown(const char *name)
+{
+    int i = 0;
+    while (name[i] >= '0' && name[i] <= '9') i++;
+    if (!i && isalpha((unsigned char)name[0])) i = 1;
+    return i && name[i] == '_' && name[i + 1] == '_' && name[i + 2] && name[i + 2] != '/' ? name + i + 2 : name;
+}
+
 void ui_browse_init(ui_browse_t *b)
 {
     memset(b, 0, sizeof *b);
@@ -34,7 +42,20 @@ void ui_browse_free(ui_browse_t *b)
     free(b->gorder);
     free(b->gpos);
     free(b->evar);
+    free(b->edep);
     ui_browse_init(b);
+}
+
+/* Length of the path component at s: up to '/' or a backslash, or up to the '#'
+ * of a SoundFont preset ("file.sf2#n", no separator after it): the .sf2 is
+ * then a folder whose files are its presets. */
+static size_t comp_len(const char *s)
+{
+    size_t l;
+    for (l = 0; s[l] && s[l] != '/' && s[l] != '\\'; l++)
+        if (s[l] == '#' && l >= 4 && !strncasecmp(s + l - 4, ".sf2", 4) && !strpbrk(s + l + 1, "/\\"))
+            break;
+    return l;
 }
 
 /* Component i of a relative path, or NULL. *n = length; *dir = 1 when a
@@ -43,7 +64,7 @@ static const char *comp(const char *rel, int i, int *n, int *dir)
 {
     const char *s = rel;
     for (;;) {
-        size_t l = strcspn(s, "/\\");
+        size_t l = comp_len(s);
         if (!i) {
             *n = (int)l;
             *dir = s[l] != 0;
@@ -63,20 +84,29 @@ static const char *relpath(const ui_browse_t *b, const char *path)
     return path;
 }
 
-/* Sub-folder part of a path below its group folder ("Acoustic",
- * "Percussion Loops/Congas", "" at the group root). */
-static const char *sub_folder(const ui_browse_t *b, const char *path, int *len)
+/* Sources copied by the import (User/Sources/...): hidden from the browser. */
+static int hidden(const ui_browse_t *b, const char *path)
 {
-    const char *rel = relpath(b, path), *c, *slash;
+    const char *rel = relpath(b, path);
+    return !strncasecmp(rel, "User", 4) && (rel[4] == '/' || rel[4] == '\\') &&
+           !strncasecmp(rel + 5, "Sources", 7) && (rel[12] == '/' || rel[12] == '\\');
+}
+
+/* Sub-folder part of entry k below its group folder ("Acoustic",
+ * "Percussion Loops/Congas", "" at the group root). */
+static const char *sub_folder(const ui_browse_t *b, int k, int *len)
+{
+    const char *rel = relpath(b, b->ent[k].path), *c, *f;
     int n, d;
-    c = comp(rel, b->gdepth + 1, &n, &d);
-    if (!c || !d) {
-        *len = 0;
-        return "";
+    c = comp(rel, b->edep[k] + 1, &n, &d);
+    *len = 0;
+    if (!c || !d) return "";
+    for (f = c;;) { /* up to the separator before the file name */
+        size_t l = comp_len(f);
+        if (!f[l] || !f[l + 1]) break;
+        *len = (int)(f + l - c);
+        f += l + 1;
     }
-    slash = strrchr(c, '/');
-    if (!slash || strrchr(c, '\\') > slash) slash = strrchr(c, '\\');
-    *len = slash ? (int)(slash - c) : 0;
     return c;
 }
 
@@ -84,15 +114,16 @@ static const char *sub_folder(const ui_browse_t *b, const char *path, int *len)
 static int sub_name(const ui_browse_t *b, int k, const char **out)
 {
     int len, i;
-    const char *s = sub_folder(b, b->ent[k].path, &len);
+    const char *s = sub_folder(b, k, &len);
     for (i = len; i > 0; i--)
         if (s[i - 1] == '/' || s[i - 1] == '\\') break;
-    *out = s + i;
-    return len - i;
+    s += i;
+    *out = len > i ? ui_browse_shown(s) : s;
+    return len - i - (int)(*out - s);
 }
 
 typedef struct {
-    int k, grp, var;
+    int k, grp, var, prog;
     const char *sub, *base, *name, *path;
     int sublen;
 } browse_key_t;
@@ -115,6 +146,7 @@ static int browse_cmp(const void *pa, const void *pb)
     int c;
     if (a->grp != b->grp) return a->grp - b->grp;
     if ((c = seg_cmp(a->sub, a->sublen, b->sub, b->sublen)) != 0) return c;
+    if (a->prog && b->prog && a->prog != b->prog) return a->prog - b->prog; /* one .sf2 */
     if ((c = strcasecmp(a->base, b->base)) != 0) return c;
     if (a->var != b->var) return a->var - b->var;
     if ((c = strcasecmp(a->name, b->name)) != 0) return c;
@@ -175,13 +207,78 @@ static int sort_groups(ui_browse_t *b)
     }
     memcpy(b->grpname, w->tmp, sizeof w->tmp[0] * (size_t)b->ngrp);
     memcpy(b->gbank, w->tb, sizeof(int) * (size_t)b->ngrp);
-    for (k = 0; k < b->n; k++) b->egrp[k] = w->inv[b->egrp[k]];
+    for (k = 0; k < b->n; k++)
+        if (b->egrp[k] >= 0) b->egrp[k] = w->inv[b->egrp[k]];
     for (i = 0; i <= b->nbank; i++) b->bstart[i] = b->ngrp;
     for (i = b->ngrp - 1; i >= 0; i--) b->bstart[b->gbank[i]] = i;
     for (i = b->nbank - 1; i >= 0; i--) /* a bank without group (overflow): empty */
         if (b->bstart[i] > b->bstart[i + 1]) b->bstart[i] = b->bstart[i + 1];
     free(w);
     return 0;
+}
+
+/* SampleTank 3 instrument folders. One file named "<digits>__..." in the
+ * folder ("07__Piano/001__Grand Piano 1/"): it is the reference sound, the
+ * other .st3i ("Grand Piano 1 Classical") are its variations. Several of them
+ * ("09__Organ/Pipe": Pipe Organ Full, Positiv, Pump Organ): each is a sound,
+ * and only a file whose name starts with one of theirs ("Clavinet 1 Chorus")
+ * is a variation of it (0.2.8). */
+typedef struct {
+    const char *path;
+    int dlen, k;
+} st3_key_t;
+
+static int st3_ref(const char *name)
+{
+    int i = 0;
+    while (name[i] >= '0' && name[i] <= '9') i++;
+    return i > 0 && name[i] == '_' && name[i + 1] == '_';
+}
+
+static int st3_cmp(const void *pa, const void *pb)
+{
+    const st3_key_t *a = (const st3_key_t *)pa, *b = (const st3_key_t *)pb;
+    if (a->dlen != b->dlen) return a->dlen - b->dlen;
+    return strncmp(a->path, b->path, (size_t)a->dlen);
+}
+
+/* base[k] = entry index of the reference sound of .st3i entry k, else -1. */
+static void st3_bases(const ui_entry_t *ent, int n, int *base)
+{
+    st3_key_t *t = (st3_key_t *)malloc(sizeof *t * (size_t)(unsigned)n + 1);
+    int k, m = 0, i, j;
+    for (k = 0; k < n; k++) base[k] = -1;
+    if (!t) return;
+    for (k = 0; k < n; k++) {
+        const char *p = ent[k].path, *sl = strrchr(p, '/'), *bs = strrchr(p, '\\');
+        size_t l = strlen(p);
+        if (bs > sl) sl = bs;
+        if (!sl || l < 5 || strcasecmp(p + l - 5, ".st3i")) continue;
+        t[m].path = p;
+        t[m].dlen = (int)(sl - p);
+        t[m++].k = k;
+    }
+    qsort(t, (size_t)m, sizeof *t, st3_cmp);
+    for (i = 0; i < m; i = j) {
+        int ref = -1, nref = 0, r;
+        for (j = i; j < m && !st3_cmp(&t[i], &t[j]); j++)
+            if (st3_ref(ent[t[j].k].name)) { ref = t[j].k; nref++; }
+        for (k = i; k < j && nref; k++) {
+            const char *nm = ent[t[k].k].name;
+            size_t best = 0;
+            if (st3_ref(nm)) continue;
+            if (nref == 1) { base[t[k].k] = ref; continue; }
+            for (r = i; r < j; r++) {
+                const char *rn = ent[t[r].k].name;
+                size_t l;
+                if (!st3_ref(rn)) continue;
+                rn = ui_browse_shown(rn);
+                l = strlen(rn);
+                if (l > best && !strncasecmp(nm, rn, l) && nm[l] == ' ') { best = l; base[t[k].k] = t[r].k; }
+            }
+        }
+    }
+    free(t);
 }
 
 /* Banks (libraries) and groups. Levels shared by every entry are skipped
@@ -192,7 +289,7 @@ static int sort_groups(ui_browse_t *b)
  * groups. */
 int ui_browse_build(ui_browse_t *b, const ui_entry_t *ent, int n, const char *root)
 {
-    int skip = 0, k, g, *cnt, isroot = 0, lastg = -1;
+    int skip = 0, k, g, *cnt, isroot = 0, lastg = -1, k0, m, p, bk;
     char one[UI_NAME];
     ui_browse_free(b);
     b->ent = ent;
@@ -203,18 +300,30 @@ int ui_browse_build(ui_browse_t *b, const ui_entry_t *ent, int n, const char *ro
     b->gorder = (int *)calloc(n ? n : 1, sizeof(int));
     b->gpos = (int *)calloc(n ? n : 1, sizeof(int));
     b->evar = (unsigned char *)calloc(n ? n : 1, 1);
-    if (!b->egrp || !b->gorder || !b->gpos || !b->evar) {
+    b->edep = (unsigned char *)calloc(n ? n : 1, 1);
+    if (!b->egrp || !b->gorder || !b->gpos || !b->evar || !b->edep) {
         ui_browse_free(b);
         return -1;
     }
     if (!n) return 0;
+    for (k0 = 0; k0 < n && hidden(b, ent[k0].path); k0++) {}
+    if (k0 == n) { /* nothing to show */
+        for (k = 0; k < n; k++) {
+            b->egrp[k] = -1;
+            b->gorder[k] = k;
+            b->gpos[k] = k;
+        }
+        return 0;
+    }
     for (;; skip++) {
         int n0, d0, same = 1;
-        const char *c0 = comp(relpath(b, ent[0].path), skip, &n0, &d0);
+        const char *c0 = comp(relpath(b, ent[k0].path), skip, &n0, &d0);
         if (!c0 || !d0) break;
-        for (k = 1; k < n && same; k++) {
+        for (k = k0 + 1; k < n && same; k++) {
             int n1, d1;
-            const char *c1 = comp(relpath(b, ent[k].path), skip, &n1, &d1);
+            const char *c1;
+            if (hidden(b, ent[k].path)) continue;
+            c1 = comp(relpath(b, ent[k].path), skip, &n1, &d1);
             same = c1 && d1 && n1 == n0 && !strncmp(c0, c1, (size_t)n0);
         }
         if (!same) break;
@@ -228,7 +337,7 @@ int ui_browse_build(ui_browse_t *b, const ui_entry_t *ent, int n, const char *ro
             int l, d, l2, d2;
             char name[UI_NAME];
             const char *c = comp(relpath(b, ent[k].path), skip, &l, &d);
-            if (!c || !d) continue;
+            if (!c || !d || hidden(b, ent[k].path)) continue;
             snprintf(name, sizeof name, "%.*s", l < UI_NAME - 1 ? l : UI_NAME - 1, c);
             t = name_index(b->bankname, &ntop, UI_MAX_BANK, name);
             if (comp(relpath(b, ent[k].path), skip + 1, &l2, &d2) && !d2) flat[t] = 1;
@@ -239,7 +348,7 @@ int ui_browse_build(ui_browse_t *b, const ui_entry_t *ent, int n, const char *ro
     b->gdepth = skip + isroot;
     { /* the one library's name: the last shared folder, else the chosen folder */
         int l, d;
-        const char *c = skip ? comp(relpath(b, ent[0].path), skip - 1, &l, &d) : NULL;
+        const char *c = skip ? comp(relpath(b, ent[k0].path), skip - 1, &l, &d) : NULL;
         if (c)
             snprintf(one, sizeof one, "%.*s", l < UI_NAME - 1 ? l : UI_NAME - 1, c);
         else {
@@ -247,33 +356,69 @@ int ui_browse_build(ui_browse_t *b, const ui_entry_t *ent, int n, const char *ro
             snprintf(one, sizeof one, "%.47s", t && t[1] ? t + 1 : b->root);
         }
     }
-    for (k = 0; k < n; k++) {
-        int l, d, bk;
-        char bname[UI_NAME], name[UI_NAME];
-        const char *rel = relpath(b, ent[k].path), *c;
+    for (k = 0; k < n; k++) { /* bank of each entry (egrp holds it for now) */
+        int l, d;
+        char bname[UI_NAME];
+        const char *c;
+        if (hidden(b, ent[k].path)) {
+            b->egrp[k] = -1;
+            continue;
+        }
         snprintf(bname, sizeof bname, "%s", one);
         if (isroot) {
-            c = comp(rel, skip, &l, &d);
+            c = comp(relpath(b, ent[k].path), skip, &l, &d);
             if (c && d)
                 snprintf(bname, sizeof bname, "%.*s", l < UI_NAME - 1 ? l : UI_NAME - 1, c);
             else
                 snprintf(bname, sizeof bname, "Misc");
         }
-        c = comp(rel, b->gdepth, &l, &d);
+        b->egrp[k] = name_index(b->bankname, &b->nbank, UI_MAX_BANK, bname);
+    }
+    for (k = 0; k < n; k++) b->edep[k] = (unsigned char)b->gdepth;
+    for (bk = 0; bk < b->nbank; bk++) { /* folder levels shared by a whole bank */
+        int dep = b->gdepth;
+        for (; dep < 200; dep++) { /* ("Sampletank3/Instruments/07__Piano/..."): skipped */
+            const char *c0 = NULL;
+            int l0 = 0, ok = 1, deeper = 0;
+            for (k = 0; k < n && ok; k++) {
+                int l, d, l2, d2;
+                const char *c, *rel;
+                if (b->egrp[k] != bk) continue;
+                rel = relpath(b, ent[k].path);
+                c = comp(rel, dep, &l, &d);
+                if (!c || !d) ok = 0;
+                else if (!c0) { c0 = c; l0 = l; }
+                else if (l != l0 || strncmp(c, c0, (size_t)l)) ok = 0;
+                if (ok && comp(rel, dep + 1, &l2, &d2) && d2) deeper = 1;
+            }
+            if (!ok || !c0 || !deeper) break;
+            /* ST3: the group is the folder under Instruments, even when the
+               library holds a single one (only 07__Piano copied) */
+            if (l0 == 11 && !strncasecmp(c0, "Instruments", 11)) { dep++; break; }
+        }
+        for (k = 0; k < n; k++)
+            if (b->egrp[k] == bk) b->edep[k] = (unsigned char)dep;
+    }
+    for (k = 0; k < n; k++) {
+        int l, d, bk2 = b->egrp[k];
+        char name[UI_NAME];
+        const char *c;
+        if (bk2 < 0) continue;
+        c = comp(relpath(b, ent[k].path), b->edep[k], &l, &d);
         if (c && d)
             snprintf(name, sizeof name, "%.*s", l < UI_NAME - 1 ? l : UI_NAME - 1, c);
         else
-            snprintf(name, sizeof name, "%s", isroot && strcmp(bname, "Misc") ? bname : "Misc");
-        bk = name_index(b->bankname, &b->nbank, UI_MAX_BANK, bname);
-        if (lastg >= 0 && b->gbank[lastg] == bk && !strcmp(b->grpname[lastg], name))
+            snprintf(name, sizeof name, "%s",
+                     isroot && strcmp(b->bankname[bk2], "Misc") ? b->bankname[bk2] : "Misc");
+        if (lastg >= 0 && b->gbank[lastg] == bk2 && !strcmp(b->grpname[lastg], name))
             g = lastg;
         else {
             for (g = 0; g < b->ngrp; g++)
-                if (b->gbank[g] == bk && !strcmp(b->grpname[g], name)) break;
+                if (b->gbank[g] == bk2 && !strcmp(b->grpname[g], name)) break;
             if (g == b->ngrp) {
                 if (b->ngrp < UI_MAX_GRP) {
                     snprintf(b->grpname[b->ngrp], sizeof b->grpname[0], "%s", name);
-                    b->gbank[b->ngrp++] = bk;
+                    b->gbank[b->ngrp++] = bk2;
                 } else
                     g = UI_MAX_GRP - 1; /* overflow folds into the last group */
             }
@@ -290,41 +435,60 @@ int ui_browse_build(ui_browse_t *b, const ui_entry_t *ent, int n, const char *ro
         ui_browse_free(b);
         return -1;
     }
-    for (k = 0; k < n; k++) cnt[b->egrp[k] + 1]++;
+    for (k = 0; k < n; k++)
+        if (b->egrp[k] >= 0) cnt[b->egrp[k] + 1]++;
     for (g = 0; g < b->ngrp; g++) cnt[g + 1] += cnt[g];
     memcpy(b->gstart, cnt, sizeof(int) * (size_t)(b->ngrp + 1));
+    b->nvis = p = cnt[b->ngrp];
+    for (k = 0; k < n; k++) /* hidden entries after the browse positions */
+        if (b->egrp[k] < 0) {
+            b->gorder[p] = k;
+            b->gpos[k] = p++;
+        }
     {
-        browse_key_t *key = (browse_key_t *)malloc(sizeof *key * (size_t)n);
-        if (!key) { /* fallback: library order inside each group */
+        browse_key_t *key = (browse_key_t *)malloc(sizeof *key * (size_t)(unsigned)b->nvis + 1);
+        int *st3b = (int *)malloc(sizeof(int) * (size_t)(unsigned)n + 1);
+        if (!key || !st3b) { /* fallback: library order inside each group */
+            free(key);
+            free(st3b);
             for (k = 0; k < n; k++) {
-                int p = cnt[b->egrp[k]]++;
+                if (b->egrp[k] < 0) continue;
+                p = cnt[b->egrp[k]]++;
                 b->gorder[p] = k;
                 b->gpos[k] = p;
             }
             free(cnt);
             return 0;
         }
-        for (k = 0; k < n; k++) {
+        st3_bases(ent, n, st3b);
+        for (k = m = 0; k < n; k++) {
             const ui_entry_t *en = &ent[k];
-            browse_key_t *q = &key[k];
+            browse_key_t *q = &key[m];
             int ins = en->instrument;
+            if (b->egrp[k] < 0) continue;
+            m++;
             q->k = k;
             q->grp = b->egrp[k];
-            q->sub = sub_folder(b, en->path, &q->sublen);
+            q->sub = sub_folder(b, k, &q->sublen);
             q->name = q->base = en->name;
             q->path = en->path;
             q->var = 0;
-            if (en->preset && ins >= 0 && ins < n && ins != k && b->egrp[ins] == q->grp) {
+            q->prog = en->prog;
+            if (!en->preset && st3b[k] >= 0 && b->egrp[st3b[k]] == q->grp) {
+                q->base = ent[st3b[k]].name; /* same folder: same sub-folder */
+                q->var = 1;
+            } else if (en->preset && ins >= 0 && ins < n && ins != k && b->egrp[ins] == q->grp) {
                 int l2;
-                const char *s2 = sub_folder(b, ent[ins].path, &l2);
+                const char *s2 = sub_folder(b, ins, &l2);
                 if (!seg_cmp(q->sub, q->sublen, s2, l2)) {
                     q->base = ent[ins].name;
                     q->var = 1;
                 }
             }
         }
-        qsort(key, (size_t)n, sizeof *key, browse_cmp);
-        for (k = 0; k < n; k++) {
+        free(st3b);
+        qsort(key, (size_t)m, sizeof *key, browse_cmp);
+        for (k = 0; k < m; k++) {
             b->gorder[k] = key[k].k;
             b->gpos[key[k].k] = k;
             b->evar[key[k].k] = (unsigned char)key[k].var;
@@ -337,7 +501,7 @@ int ui_browse_build(ui_browse_t *b, const ui_entry_t *ent, int n, const char *ro
 
 int ui_browse_entry_at(const ui_browse_t *b, int pos)
 {
-    return b->n > 0 && b->gorder ? b->gorder[clampi(pos, 0, b->n - 1)] : -1;
+    return b->nvis > 0 && b->gorder ? b->gorder[clampi(pos, 0, b->nvis - 1)] : -1;
 }
 
 int ui_browse_pos(const ui_browse_t *b, int k)
@@ -352,7 +516,7 @@ int ui_browse_first(const ui_browse_t *b)
 
 const char *ui_browse_group_name(const ui_browse_t *b, int k)
 {
-    return b->egrp && k >= 0 && k < b->n && b->egrp[k] < b->ngrp ? b->grpname[b->egrp[k]] : "-";
+    return b->egrp && k >= 0 && k < b->n && b->egrp[k] >= 0 && b->egrp[k] < b->ngrp ? b->grpname[b->egrp[k]] : "-";
 }
 
 static int grp_pages(const ui_browse_t *b, int g)
@@ -363,7 +527,7 @@ static int grp_pages(const ui_browse_t *b, int g)
 
 void ui_browse_follow(ui_browse_t *b, int sound)
 {
-    if (sound < 0 || sound >= b->n || !b->egrp) return;
+    if (sound < 0 || sound >= b->n || !b->egrp || b->egrp[sound] < 0) return;
     b->grp = b->egrp[sound];
     b->bpage = (b->gpos[sound] - b->gstart[b->grp]) / UI_BROWSE_N;
     b->bank = b->gbank[b->grp];
@@ -380,7 +544,7 @@ static int bank_ngrp(const ui_browse_t *b, int k)
 int ui_browse_set(ui_browse_t *b, const char *key, float f, int sound, int *pick)
 {
     int v = (int)lrintf(f), n = 0, on = 0, k;
-    int has = b->egrp && sound >= 0 && sound < b->n;
+    int has = b->egrp && sound >= 0 && sound < b->n && b->egrp[sound] >= 0;
     *pick = -1;
     if (!strcmp(key, "sound"))
         *pick = ui_browse_entry_at(b, v);
@@ -443,13 +607,13 @@ int ui_browse_set(ui_browse_t *b, const char *key, float f, int sound, int *pick
 
 int ui_browse_get(const ui_browse_t *b, const char *key, int sound, char *buf, int len)
 {
-    int n, on, has = b->egrp && sound >= 0 && sound < b->n;
+    int n, on, has = b->egrp && sound >= 0 && sound < b->n && b->egrp[sound] >= 0;
     if (!strcmp(key, "sound")) return snprintf(buf, len, "%d", ui_browse_pos(b, sound));
     if ((n = tsel(key, "grp_tsel_", &on))) {
         int i = b->gpage * UI_GRP_ROWS + n - 1, ok = n >= 1 && n <= UI_GRP_ROWS && i < bank_ngrp(b, b->bank),
             g = ok ? b->bstart[b->bank] + i : -1;
         if (on) return snprintf(buf, len, "%d", ok && g == b->grp);
-        return snprintf(buf, len, "%s", ok ? b->grpname[g] : "");
+        return snprintf(buf, len, "%s", ok ? ui_browse_shown(b->grpname[g]) : "");
     }
     if (!strcmp(key, "ginfo")) {
         int ng = bank_ngrp(b, b->bank), np = ng ? (ng - 1) / UI_GRP_ROWS + 1 : 1;
@@ -474,20 +638,34 @@ int ui_browse_get(const ui_browse_t *b, const char *key, int sound, char *buf, i
         }
         if (on) return snprintf(buf, len, "%d", ent >= 0 && ent == sound);
         if (ent < 0) return snprintf(buf, len, "%s", "");
-        return snprintf(buf, len, "%s%s%s", b->evar && b->evar[ent] ? "> " : "", b->ent[ent].name,
-                        b->ent[ent].instrument < 0 ? " (absent)" : "");
+        if (b->ent[ent].prog > 0) {
+            int bk = (b->ent[ent].prog - 1) / 128, pg = (b->ent[ent].prog - 1) % 128 + 1;
+            return bk ? snprintf(buf, len, "%d:%03d %s", bk, pg, b->ent[ent].name)
+                      : snprintf(buf, len, "%03d %s", pg, b->ent[ent].name);
+        }
+        {   /* SampleTank 3: where a sub-folder begins, its name follows the sound (0.2.8) */
+            const char *nm = ui_browse_shown(b->ent[ent].name), *s0 = "", *s1, *ex = strrchr(b->ent[ent].path, '.');
+            int p = b->gpos[ent], l0 = 0, l1;
+            if (ex && !strcasecmp(ex, ".st3i") && (l0 = sub_name(b, ent, &s0)) > 0 && n > 1 && p > b->gstart[b->grp]) {
+                l1 = sub_name(b, b->gorder[p - 1], &s1);
+                if (!seg_cmp(s0, l0, s1, l1)) l0 = 0;
+            }
+            if (l0 < 0 || !strncasecmp(nm, s0, (size_t)l0)) l0 = 0;
+            return snprintf(buf, len, "%s%s%s%s%.*s%s", b->evar && b->evar[ent] ? "> " : "", nm,
+                            b->ent[ent].instrument < 0 ? " (absent)" : "", l0 ? "  [" : "", l0, s0, l0 ? "]" : "");
+        }
     }
     if (!strcmp(key, "grp"))
         return snprintf(buf, len, "%d", b->grp < b->ngrp ? b->grp - b->bstart[b->gbank[b->grp]] : 0);
-    if (!strcmp(key, "grp_display")) return snprintf(buf, len, "%s", b->grp < b->ngrp ? b->grpname[b->grp] : "-");
+    if (!strcmp(key, "grp_display")) return snprintf(buf, len, "%s", b->grp < b->ngrp ? ui_browse_shown(b->grpname[b->grp]) : "-");
     if (!strcmp(key, "cat"))
         return snprintf(buf, len, "%d", has ? b->egrp[sound] - b->bstart[b->gbank[b->egrp[sound]]] : 0);
     if (!strcmp(key, "cat_display")) {
         if (has) {
             const char *sn;
             int sl = sub_name(b, sound, &sn);
-            return sl > 0 ? snprintf(buf, len, "%s / %.*s", b->grpname[b->egrp[sound]], sl, sn)
-                          : snprintf(buf, len, "%s", b->grpname[b->egrp[sound]]);
+            return sl > 0 ? snprintf(buf, len, "%s / %.*s", ui_browse_shown(b->grpname[b->egrp[sound]]), sl, sn)
+                          : snprintf(buf, len, "%s", ui_browse_shown(b->grpname[b->egrp[sound]]));
         }
         return snprintf(buf, len, "%s", "-");
     }

@@ -56,6 +56,8 @@ typedef struct {
     int      nraw;             /* number of valid raw[] values (5 or 8)    */
     float    raw[SP_SLOT_KNOBS]; /* raw knob values, 0..127.5, unscaled   */
     int      source;           /* SP_SLOT_SRC_*                            */
+    uint32_t mw_id;            /* effect the mod wheel amounts belong to   */
+    float    mw[SP_SLOT_KNOBS]; /* mod wheel: knob = raw + mw (cc1/127 - 1) */
 } sp_fx_slot_t;
 
 /* Reverb 0x4c4 and Hall Reverb 0x4c5: the files hold knob 3 = Size and
@@ -231,6 +233,16 @@ typedef struct sp_preset {
     uint32_t vmode_bits;                /* instrument +0x128: bits 0-1 channel
                                            mode (3 plays POLY), bit 2 glide
                                            proportional (engine_edit.md 4)   */
+
+    /* SF2 / SFZ sound (src_fmt): region engine built by the loader thread,
+     * played by the audio thread in place of the voices, streamed by the
+     * library's stream thread; fmt_free (called by sp_preset_free) releases
+     * it. NULL = an ST2 sound. */
+    void    *fmt;                       /* fmt_engine_t *                    */
+    void    *fmt_inst;                  /* fmt_inst_t * (regions, samples)   */
+    void   (*fmt_free)(void *fmt, void *inst);
+    void    *fmt_base;                  /* fmt_base_t * shown by the SYNTH
+                                           page (0.2.6), freed with fmt     */
 } sp_preset_t;
 
 /* Resolve layer slot -> zone pointer (NULL when none or out of range). */

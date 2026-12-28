@@ -1,4 +1,4 @@
-/* sp_fx_tremolo.c - Tremolo (effect id 0x4b5), public edition.
+/* sp_fx_tremolo.c - Tremolo (effect id 0x4b5).
  *
  * Clean-room: handoff/specs_pub/0x4b5_tremolo.md only (recipe section 10).
  * Gate LFO counted in process calls (one call = one 64-frame block): the
@@ -18,6 +18,8 @@ typedef struct {
     float fs_int;        /* fs >> 6: rate of the set-point low-pass */
     float spb;           /* frames per beat (tempo entry) */
     float F;             /* LFO factor, f_LFO = F * BPM/60 */
+    float Fk;            /* F from the Speed knob */
+    float div;           /* ST3 tempo division in beats, 0 = none */
     int period;          /* LFO period in blocks */
     int low;             /* blocks at the low set point */
     int count;
@@ -60,7 +62,7 @@ static void *trem_create(void)
     if (!t) return NULL;
     t->fs = 44100.0f;
     t->spb = 22050.0f;
-    t->F = 1.5f;
+    t->F = t->Fk = 1.5f;
     sp_biquad_init(&t->lp, 44100.0f);
     return t;
 }
@@ -73,7 +75,8 @@ static void trem_destroy(void *st)
 static void trem_setup(void *st, float fs, uint32_t mode)
 {
     trem_t *t = (trem_t *)st;
-    (void)mode;
+    t->div = sp_fx_div_beats(mode);   /* one cycle per division */
+    t->F = t->div > 0.0f ? 1.0f / t->div : t->Fk;
     t->fs = fs;
     t->fs_int = (float)((int)fs >> 6);
     sp_biquad_set_fs(&t->lp, t->fs_int);
@@ -101,7 +104,10 @@ static void trem_set_params(void *st, const float *p, uint32_t changed)
             t->follow = 0;
         }
     }
-    if (changed & 2u) t->F = 1.5f * (float)pow(2.0, 1.7 * p[1]);
+    if (changed & 2u) {
+        t->Fk = 1.5f * (float)pow(2.0, 1.7 * p[1]);
+        t->F = t->div > 0.0f ? 1.0f / t->div : t->Fk;
+    }
     if (changed & 3u) trem_times(t);
 }
 

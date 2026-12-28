@@ -1,4 +1,4 @@
-/* sp_fx_stereo_echo.c - Stereo Echo (effect id 0x4b4), public edition.
+/* sp_fx_stereo_echo.c - Stereo Echo (effect id 0x4b4).
  *
  * Clean-room: handoff/specs_pub/0x4b4_stereo_echo.md only.
  * Tempo-synced delay on a 780000-float interleaved ring buffer, three read

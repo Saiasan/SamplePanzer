@@ -1,4 +1,4 @@
-/* sp_fx_am_modulation.c - AM Modulation (effect id 0x4bc), public edition.
+/* sp_fx_am_modulation.c - AM Modulation (effect id 0x4bc).
  *
  * Clean-room: handoff/specs_pub/0x4bc_am_modulation.md only (recipe section 10).
  * Internal sine oscillator (recursive y = c*y1 - y2, one step per frame),

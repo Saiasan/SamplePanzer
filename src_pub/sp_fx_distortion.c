@@ -1,4 +1,4 @@
-/* sp_fx_distortion.c - Distortion (effect id 0x4b2), public edition.
+/* sp_fx_distortion.c - Distortion (effect id 0x4b2).
  *
  * Clean-room: handoff/specs_pub/0x4b2_distortion.md (sections 4, 6, 9).
  * Pre-filter P (band-pass with the drive gain), static non-linearity

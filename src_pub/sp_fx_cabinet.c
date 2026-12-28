@@ -1,4 +1,4 @@
-/* sp_fx_cabinet.c - Cabinet (effect id 0x4e5), public edition.
+/* sp_fx_cabinet.c - Cabinet (effect id 0x4e5).
  *
  * Clean-room: handoff/specs_pub/0x4e5_cabinet.md and 0x4e5_g_models.json.
  * Two independent mono chains (L, R), each:

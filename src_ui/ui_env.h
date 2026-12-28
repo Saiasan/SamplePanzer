@@ -1,8 +1,7 @@
-/* ui_env.h - envelope picture of the EDIT page, shared by both editions.
+/* ui_env.h - envelope picture of the EDIT page.
  *
  * Drawn from the five usual stage values: attack, hold, decay, release in
- * seconds and the sustain level (0 = silent, 1 = peak). Our own drawing; the
- * same columns on both editions.
+ * seconds and the sustain level (0 = silent, 1 = peak). Our own drawing.
  */
 #ifndef UI_ENV_H
 #define UI_ENV_H

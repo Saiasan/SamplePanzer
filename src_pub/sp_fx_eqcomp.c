@@ -1,5 +1,4 @@
-/* sp_fx_eqcomp.c - EQ/Comp, first fixed channel slot (effect id 0x4b1),
- * public edition.
+/* sp_fx_eqcomp.c - EQ/Comp, first fixed channel slot (effect id 0x4b1).
  *
  * Clean-room: handoff/specs_pub/eqcomp.md (designs shared with
  * 0x4c7_channel_strip.md section 4).

@@ -25,8 +25,11 @@ static int g_fail = 0;
 #define FS 44100.0f
 #define PI 3.14159265358979
 
-static const uint32_t k_ids[15] = {0x4b1, 0x4b2, 0x4b3, 0x4b7, 0x4b9, 0x4c7, 0x4cb, 0x4e3,
-                                   0x4e4, 0x4e7, 0x4e8, 0x4e9, 0x4eb, 0x4ec, 0x4ee};
+#define NFX 27
+static const uint32_t k_ids[NFX] = {0x4b1, 0x4b2, 0x4b3, 0x4b7, 0x4b9, 0x4c7, 0x4cb, 0x4e3,
+                                    0x4e4, 0x4e7, 0x4e8, 0x4e9, 0x4eb, 0x4ec, 0x4ee, 0x4f3,
+                                    0x4f7, 0x4f8, 0x4f9, 0x4fa, 0x4fb, 0x501,
+                                    0x502, 0x503, 0x504, 0x505, 0x506};
 
 static const sp_fx_vt *find(uint32_t id)
 {
@@ -99,8 +102,8 @@ static void test_table(void)
     int i, n = 0;
     printf("table\n");
     for (i = 0; sp_fx_grp_filt[i]; i++) n++;
-    CHECK(n == 15, "15 effects expected, got %d", n);
-    for (i = 0; i < 15; i++) {
+    CHECK(n == NFX, "%d effects expected, got %d", NFX, n);
+    for (i = 0; i < NFX; i++) {
         const sp_fx_vt *vt = find(k_ids[i]);
         CHECK(vt != NULL, "id 0x%x missing", (unsigned)k_ids[i]);
         if (!vt) continue;
@@ -121,7 +124,7 @@ static void test_all_defaults(void)
     int i, k, r;
     printf("defaults (finite, bounded, silent tail)\n");
     for (r = 0; r < 3; r++) {
-        for (k = 0; k < 15; k++) {
+        for (k = 0; k < NFX; k++) {
             const sp_fx_vt *vt = find(k_ids[k]);
             void *st;
             float pk;
@@ -136,7 +139,11 @@ static void test_all_defaults(void)
             memset(b, 0, sizeof(float) * 2 * n);
             run(vt, st, b, n);
             pk = peak(b + n, n / 2); /* second half of the silence */
-            if (vt->id != 0x4b7) /* phonograph adds crackle */
+            if (vt->id == 0x4fa || vt->id == 0x4f7 || vt->id == 0x4f8 || vt->id == 0x4f9) /* spring reverbs ring for seconds */
+                CHECK(pk < 0.1f, "0x%x fs %.0f: silent tail %g", (unsigned)vt->id, rates[r], pk);
+            else if (vt->id == 0x506) /* tape echo repeats for seconds (decay checked below) */
+                CHECK(pk < 1.0f, "0x%x fs %.0f: silent tail %g", (unsigned)vt->id, rates[r], pk);
+            else if (vt->id != 0x4b7) /* phonograph adds crackle */
                 CHECK(pk < 1e-3f, "0x%x fs %.0f: silent tail %g", (unsigned)vt->id, rates[r], pk);
             CHECK(finite_all(b, n), "0x%x fs %.0f: non-finite tail", (unsigned)vt->id, rates[r]);
             /* reset clears the state */
@@ -306,6 +313,604 @@ static void test_wah(void)
           pow(10.0, best / 20.0));
 }
 
+/* 0x501 Screamer: a loud sine saturates (peak far below the linear gain),
+ * a constant input is removed by the high-pass, Level 0 is silent. */
+static void test_screamer(void)
+{
+    const sp_fx_vt *vt = find(0x501);
+    static const float lvl0[3] = {120, 0, 0};
+    const int n = 44100;
+    float *b = (float *)malloc(sizeof(float) * 2 * n);
+    double g_small, g_big;
+    void *st;
+    int i;
+    printf("screamer\n");
+    g_small = sine_gain_db(vt, NULL, 440.0, 0.0001f, 22050);
+    g_big = sine_gain_db(vt, NULL, 440.0, 0.5f, 22050);
+    printf("  gain 440 Hz: %.2f dB at 1e-4, %.2f dB at 0.5\n", g_small, g_big);
+    CHECK(g_small - g_big > 20.0, "no saturation (%.2f / %.2f dB)", g_small, g_big);
+    st = open_fx(vt, NULL, FS);
+    for (i = 0; i < 2 * n; i++) b[i] = 0.3f;
+    run(vt, st, b, n);
+    CHECK(fabsf(b[2 * n - 2]) < 1e-3f, "DC passes: %g", b[2 * n - 2]);
+    vt->destroy(st);
+    st = open_fx(vt, lvl0, FS);
+    for (i = 0; i < n; i++) b[2 * i] = b[2 * i + 1] = 0.5f * (float)sin(2.0 * PI * 440.0 * i / FS);
+    run(vt, st, b, n);
+    CHECK(peak(b, n) == 0.0f, "level 0 peak %g", peak(b, n));
+    vt->destroy(st);
+    free(b);
+}
+
+/* 0x4fb Bass Amp: without its tables (no SP_TEST_VPA) the effect leaves
+ * the buffer untouched; with them, mono out on both channels, Mix 0 gives
+ * the dry mono signal delayed, and the default sound is finite and bounded. */
+static void test_amp_svt(void)
+{
+    const sp_fx_vt *vt = find(0x4fb);
+    float raw[8];
+    const int n = 22050;
+    float *b = (float *)malloc(sizeof(float) * 2 * n), *x = (float *)malloc(sizeof(float) * 2 * n);
+    void *st;
+    int i, same = 1, mono = 1, d;
+    printf("bass amp\n");
+    for (i = 0; i < n; i++) {
+        x[2 * i] = 0.3f * (float)sin(2.0 * PI * 110.0 * i / FS);
+        x[2 * i + 1] = 0.2f * (float)sin(2.0 * PI * 220.0 * i / FS);
+    }
+    memcpy(b, x, sizeof(float) * 2 * n);
+    st = open_fx(vt, NULL, FS);
+    run(vt, st, b, n);
+    vt->destroy(st);
+    for (i = 0; i < 2 * n; i++) same &= b[i] == x[i];
+    if (same) {
+        printf("  tables not available (SP_TEST_VPA unset): transparent\n");
+        free(b); free(x);
+        return;
+    }
+    for (i = 0; i < n; i++) mono &= b[2 * i] == b[2 * i + 1];
+    CHECK(mono, "outputs differ");
+    CHECK(peak(b, n) > 1e-3f && peak(b, n) < 4.0f, "peak %g", peak(b, n));
+    for (i = 0; i < 8; i++) raw[i] = vt->def_raw[i];
+    raw[7] = 0;
+    memcpy(b, x, sizeof(float) * 2 * n);
+    st = open_fx(vt, raw, FS);
+    run(vt, st, b, n);
+    vt->destroy(st);
+    d = (int)(FS * 41.0f * 2.2675737e-05f);
+    for (i = 1000; i < n; i++)
+        if (fabsf(b[2 * i] - 0.5f * (x[2 * (i - d)] + x[2 * (i - d) + 1])) > 1e-6f) break;
+    CHECK(i == n, "mix 0: not the dry signal delayed %d samples (sample %d)", d, i);
+    free(b); free(x);
+}
+
+/* 0x4fa Jazz Amp 120: without its tables (no SP_TEST_VPA) the effect leaves
+ * the buffer untouched; with them, Switch Off gives the same signal on both
+ * channels, Vibrato modulates the right channel only, and the sound is
+ * finite and bounded. */
+static void test_jazz_amp(void)
+{
+    const sp_fx_vt *vt = find(0x4fa);
+    float raw[8];
+    const int n = 22050;
+    float *b = (float *)malloc(sizeof(float) * 2 * n), *x = (float *)malloc(sizeof(float) * 2 * n);
+    void *st;
+    int i, same = 1, mono = 1, fin = 1;
+    printf("jazz amp\n");
+    for (i = 0; i < n; i++) {
+        x[2 * i] = 0.3f * (float)sin(2.0 * PI * 110.0 * i / FS);
+        x[2 * i + 1] = 0.2f * (float)sin(2.0 * PI * 220.0 * i / FS);
+    }
+    memcpy(b, x, sizeof(float) * 2 * n);
+    st = open_fx(vt, NULL, FS);
+    run(vt, st, b, n);
+    vt->destroy(st);
+    for (i = 0; i < 2 * n; i++) same &= b[i] == x[i];
+    if (same) {
+        printf("  tables not available (SP_TEST_VPA unset): transparent\n");
+        free(b); free(x);
+        return;
+    }
+    for (i = 0; i < n; i++) mono &= b[2 * i] == b[2 * i + 1];
+    CHECK(mono, "switch off: outputs differ");
+    CHECK(peak(b, n) > 1e-3f && peak(b, n) < 4.0f, "peak %g", peak(b, n));
+    for (i = 0; i < 8; i++) raw[i] = vt->def_raw[i];
+    raw[0] = 100.0f; raw[7] = 1.0f;
+    memcpy(b, x, sizeof(float) * 2 * n);
+    st = open_fx(vt, raw, FS);
+    run(vt, st, b, n);
+    vt->destroy(st);
+    mono = 1;
+    for (i = 0; i < 2 * n; i++) fin &= isfinite(b[i]) && fabsf(b[i]) < 4.0f;
+    for (i = n / 2; i < n; i++) mono &= b[2 * i] == b[2 * i + 1];
+    CHECK(fin, "vibrato: output not finite or above 4");
+    CHECK(!mono, "vibrato: right channel not modulated");
+    free(b); free(x);
+}
+
+/* 0x4f7 Vintage T Amp: without its tables the effect leaves the buffer
+ * untouched; with them both outputs are equal, the sound is finite and
+ * bounded, Gain raises the level and Spring 0 removes the tail. */
+static void test_vintage_t(void)
+{
+    const sp_fx_vt *vt = find(0x4f7);
+    float raw[7];
+    const int n = 22050;
+    float *b = (float *)malloc(sizeof(float) * 2 * n), *x = (float *)malloc(sizeof(float) * 2 * n);
+    void *st;
+    int i, same = 1, mono = 1, fin = 1;
+    double r0, r1;
+    printf("vintage t amp\n");
+    for (i = 0; i < n; i++) {
+        x[2 * i] = 0.3f * (float)sin(2.0 * PI * 220.0 * i / FS);
+        x[2 * i + 1] = x[2 * i];
+    }
+    memcpy(b, x, sizeof(float) * 2 * n);
+    st = open_fx(vt, NULL, FS);
+    run(vt, st, b, n);
+    vt->destroy(st);
+    for (i = 0; i < 2 * n; i++) same &= b[i] == x[i];
+    if (same) {
+        printf("  tables not available (SP_TEST_VPA unset): transparent\n");
+        free(b); free(x);
+        return;
+    }
+    for (i = 0; i < n; i++) { mono &= b[2 * i] == b[2 * i + 1]; fin &= isfinite(b[2 * i]) && fabsf(b[2 * i]) < 4.0f; }
+    CHECK(mono, "outputs differ");
+    CHECK(fin, "defaults: output not finite or above 4");
+    r0 = 0.0;
+    for (i = n / 2; i < n; i++) r0 += (double)b[2 * i] * b[2 * i];
+    r0 = sqrt(r0 / (n / 2));
+    printf("  defaults, sine 0.3 at 220 Hz: rms %.6f\n", r0);
+    CHECK(r0 > 0.01 && r0 < 1.0, "defaults rms %g", r0);
+    for (i = 0; i < 7; i++) raw[i] = vt->def_raw[i];
+    raw[0] = 120.0f;
+    memcpy(b, x, sizeof(float) * 2 * n);
+    st = open_fx(vt, raw, FS);
+    run(vt, st, b, n);
+    vt->destroy(st);
+    r1 = 0.0;
+    for (i = n / 2; i < n; i++) r1 += (double)b[2 * i] * b[2 * i];
+    r1 = sqrt(r1 / (n / 2));
+    printf("  gain 120: rms %.6f\n", r1);
+    CHECK(r1 > r0, "gain 120 not louder (%g <= %g)", r1, r0);
+    raw[0] = 64.0f; raw[5] = 0.0f;
+    memcpy(b, x, sizeof(float) * 2 * n);
+    st = open_fx(vt, raw, FS);
+    run(vt, st, b, n);
+    memset(b, 0, sizeof(float) * 2 * n);
+    run(vt, st, b, n);
+    vt->destroy(st);
+    CHECK(peak(b + n, n / 2) < 1e-3f, "spring 0: tail %g", peak(b + n, n / 2));
+    free(b); free(x);
+}
+
+/* 0x4f8 British Lead 2 Amp: without its tables the effect leaves the buffer
+ * untouched; with them both outputs are equal, the sound is finite and
+ * bounded, Gain raises the level and Spring 0 removes the tail. */
+static void test_brit_lead2(void)
+{
+    const sp_fx_vt *vt = find(0x4f8);
+    float raw[8];
+    const int n = 22050;
+    float *b = (float *)malloc(sizeof(float) * 2 * n), *x = (float *)malloc(sizeof(float) * 2 * n);
+    void *st;
+    int i, same = 1, mono = 1, fin = 1;
+    double r0, r1;
+    printf("british lead 2 amp\n");
+    for (i = 0; i < n; i++) {
+        x[2 * i] = 0.3f * (float)sin(2.0 * PI * 220.0 * i / FS);
+        x[2 * i + 1] = x[2 * i];
+    }
+    memcpy(b, x, sizeof(float) * 2 * n);
+    st = open_fx(vt, NULL, FS);
+    run(vt, st, b, n);
+    vt->destroy(st);
+    for (i = 0; i < 2 * n; i++) same &= b[i] == x[i];
+    if (same) {
+        printf("  tables not available (SP_TEST_VPA unset): transparent\n");
+        free(b); free(x);
+        return;
+    }
+    for (i = 0; i < n; i++) { mono &= b[2 * i] == b[2 * i + 1]; fin &= isfinite(b[2 * i]) && fabsf(b[2 * i]) < 4.0f; }
+    CHECK(mono, "outputs differ");
+    CHECK(fin, "defaults: output not finite or above 4");
+    r0 = 0.0;
+    for (i = n / 2; i < n; i++) r0 += (double)b[2 * i] * b[2 * i];
+    r0 = sqrt(r0 / (n / 2));
+    printf("  defaults, sine 0.3 at 220 Hz: rms %.6f\n", r0);
+    CHECK(r0 > 0.01 && r0 < 1.0, "defaults rms %g", r0);
+    for (i = 0; i < 8; i++) raw[i] = vt->def_raw[i];
+    raw[0] = 120.0f;
+    memcpy(b, x, sizeof(float) * 2 * n);
+    st = open_fx(vt, raw, FS);
+    run(vt, st, b, n);
+    vt->destroy(st);
+    r1 = 0.0;
+    for (i = n / 2; i < n; i++) r1 += (double)b[2 * i] * b[2 * i];
+    r1 = sqrt(r1 / (n / 2));
+    printf("  gain 120: rms %.6f\n", r1);
+    CHECK(r1 > r0, "gain 120 not louder (%g <= %g)", r1, r0);
+    raw[0] = 64.0f; raw[5] = 0.0f;
+    memcpy(b, x, sizeof(float) * 2 * n);
+    st = open_fx(vt, raw, FS);
+    run(vt, st, b, n);
+    memset(b, 0, sizeof(float) * 2 * n);
+    run(vt, st, b, n);
+    vt->destroy(st);
+    CHECK(peak(b + n, n / 2) < 1e-3f, "spring 0: tail %g", peak(b + n, n / 2));
+    free(b); free(x);
+}
+
+/* 0x4f9 Modern Lead Amp: without its tables the effect leaves the buffer
+ * untouched; with them both outputs are equal, the sound is finite and
+ * bounded, Gain raises the level and Spring 0 removes the tail. */
+static void test_modern_lead(void)
+{
+    const sp_fx_vt *vt = find(0x4f9);
+    float raw[8];
+    const int n = 22050;
+    float *b = (float *)malloc(sizeof(float) * 2 * n), *x = (float *)malloc(sizeof(float) * 2 * n);
+    void *st;
+    int i, same = 1, mono = 1, fin = 1;
+    double r0, r1;
+    printf("modern lead amp\n");
+    for (i = 0; i < n; i++) {
+        x[2 * i] = 0.3f * (float)sin(2.0 * PI * 220.0 * i / FS);
+        x[2 * i + 1] = x[2 * i];
+    }
+    memcpy(b, x, sizeof(float) * 2 * n);
+    st = open_fx(vt, NULL, FS);
+    run(vt, st, b, n);
+    vt->destroy(st);
+    for (i = 0; i < 2 * n; i++) same &= b[i] == x[i];
+    if (same) {
+        printf("  tables not available (SP_TEST_VPA unset): transparent\n");
+        free(b); free(x);
+        return;
+    }
+    for (i = 0; i < n; i++) { mono &= b[2 * i] == b[2 * i + 1]; fin &= isfinite(b[2 * i]) && fabsf(b[2 * i]) < 4.0f; }
+    CHECK(mono, "outputs differ");
+    CHECK(fin, "defaults: output not finite or above 4");
+    r0 = 0.0;
+    for (i = n / 2; i < n; i++) r0 += (double)b[2 * i] * b[2 * i];
+    r0 = sqrt(r0 / (n / 2));
+    printf("  defaults, sine 0.3 at 220 Hz: rms %.6f\n", r0);
+    CHECK(r0 > 0.01 && r0 < 1.0, "defaults rms %g", r0);
+    for (i = 0; i < 8; i++) raw[i] = vt->def_raw[i];
+    raw[0] = 120.0f;
+    memcpy(b, x, sizeof(float) * 2 * n);
+    st = open_fx(vt, raw, FS);
+    run(vt, st, b, n);
+    vt->destroy(st);
+    r1 = 0.0;
+    for (i = n / 2; i < n; i++) r1 += (double)b[2 * i] * b[2 * i];
+    r1 = sqrt(r1 / (n / 2));
+    printf("  gain 120: rms %.6f\n", r1);
+    CHECK(r1 > r0, "gain 120 not louder (%g <= %g)", r1, r0);
+    raw[0] = 64.0f; raw[5] = 0.0f;
+    memcpy(b, x, sizeof(float) * 2 * n);
+    st = open_fx(vt, raw, FS);
+    run(vt, st, b, n);
+    memset(b, 0, sizeof(float) * 2 * n);
+    run(vt, st, b, n);
+    vt->destroy(st);
+    CHECK(peak(b + n, n / 2) < 1e-3f, "spring 0: tail %g", peak(b + n, n / 2));
+    free(b); free(x);
+}
+
+/* 0x504 Fairchild: without its gain law (no SP_TEST_VPA) the effect leaves
+ * the buffer untouched; with it, every Time gives a finite output, a loud
+ * sine is compressed (less gain than a quiet one) and Output moves the
+ * level by its law. */
+static double fc_gain_db(const sp_fx_vt *vt, const float *raw, float a, int n)
+{
+    float *b = (float *)malloc(sizeof(float) * 2 * n);
+    double si = 0.0, so = 0.0;
+    void *st = open_fx(vt, raw, FS);
+    int i;
+    for (i = 0; i < n; i++) b[2 * i] = b[2 * i + 1] = a * (float)sin(2.0 * PI * 440.0 * i / FS);
+    run(vt, st, b, n);
+    vt->destroy(st);
+    for (i = n / 2; i < n; i++) {
+        double x = a * sin(2.0 * PI * 440.0 * i / FS);
+        si += x * x;
+        so += (double)b[2 * i] * b[2 * i];
+    }
+    free(b);
+    if (!(so > 0.0) || !isfinite(so)) return -999.0;
+    return 10.0 * log10(so / si);
+}
+
+static void test_fairchild(void)
+{
+    const sp_fx_vt *vt = find(0x504);
+    float raw[5];
+    const int n = 22050;
+    float *b = (float *)malloc(sizeof(float) * 2 * n);
+    void *st;
+    int i, t, same = 1;
+    double gq, gl, g15;
+    printf("fairchild\n");
+    for (i = 0; i < n; i++) b[2 * i] = b[2 * i + 1] = 0.3f * (float)sin(2.0 * PI * 220.0 * i / FS);
+    st = open_fx(vt, NULL, FS);
+    run(vt, st, b, n);
+    vt->destroy(st);
+    for (i = 0; i < n; i++) same &= b[2 * i] == 0.3f * (float)sin(2.0 * PI * 220.0 * i / FS);
+    free(b);
+    if (same) {
+        printf("  gain law not available (SP_TEST_VPA unset): transparent\n");
+        return;
+    }
+    for (i = 0; i < 5; i++) raw[i] = vt->def_raw[i];
+    raw[2] = 127.0f;
+    for (t = 0; t < 7; t++) {
+        double g;
+        raw[0] = (float)t;
+        g = fc_gain_db(vt, raw, 0.5f, n);
+        printf("  Time %d, sine 0.5: gain %.2f dB\n", t + 1, g);
+        CHECK(g > -60.0 && g < 40.0, "Time %d gain %.2f dB", t + 1, g);
+    }
+    raw[0] = 4.0f;
+    raw[2] = vt->def_raw[2];
+    gq = fc_gain_db(vt, raw, 0.01f, n);
+    raw[3] = 128.0f;
+    g15 = fc_gain_db(vt, raw, 0.01f, n);
+    printf("  defaults: gain %.2f dB at 0.01, Output max %.2f dB\n", gq, g15);
+    CHECK(fabs(g15 - gq - (15.0 - (73.0 / 128.0 * 30.0 - 15.0))) < 1.0, "Output law %.2f / %.2f dB", g15, gq);
+    raw[3] = vt->def_raw[3];
+    raw[2] = 127.0f;
+    gq = fc_gain_db(vt, raw, 0.01f, n);
+    gl = fc_gain_db(vt, raw, 0.9f, n);
+    printf("  Threshold max: gain %.2f dB at 0.01, %.2f dB at 0.9\n", gq, gl);
+    CHECK(gq - gl > 6.0, "no compression (%.2f / %.2f dB)", gq, gl);
+}
+
+/* 0x502 Black 76: transparent without the vpa; with it, every Ratio gives
+ * a finite output that compresses a loud tone against a quiet one, and
+ * reset equals a fresh instance. */
+static void test_1176(void)
+{
+    const sp_fx_vt *vt = find(0x502);
+    float raw[6];
+    const int n = 22050;
+    float *a = (float *)malloc(sizeof(float) * 2 * n), *b = (float *)malloc(sizeof(float) * 2 * n);
+    void *st;
+    int i, r, same = 1;
+    printf("black 76\n");
+    for (i = 0; i < n; i++) a[2 * i] = a[2 * i + 1] = 0.3f * (float)sin(2.0 * PI * 220.0 * i / FS);
+    st = open_fx(vt, NULL, FS);
+    run(vt, st, a, n);
+    vt->destroy(st);
+    for (i = 0; i < n; i++) same &= a[2 * i] == 0.3f * (float)sin(2.0 * PI * 220.0 * i / FS);
+    if (same) {
+        printf("  shaping curve not available (SP_TEST_VPA unset): transparent\n");
+        free(a);
+        free(b);
+        return;
+    }
+    for (i = 0; i < 6; i++) raw[i] = vt->def_raw[i];
+    raw[0] = 128.0f;
+    for (r = 0; r < 5; r++) {
+        double gq, gl;
+        raw[1] = (float)r;
+        gq = fc_gain_db(vt, raw, 0.01f, n);
+        gl = fc_gain_db(vt, raw, 0.9f, n);
+        printf("  Ratio %d, Input max: gain %.2f dB at 0.01, %.2f dB at 0.9\n", r, gq, gl);
+        CHECK(gq > -60.0 && gq < 60.0 && gl > -60.0 && gl < 60.0, "Ratio %d gain %.2f / %.2f dB", r, gq, gl);
+        CHECK(gq - gl > 6.0, "Ratio %d: no compression (%.2f / %.2f dB)", r, gq, gl);
+    }
+    for (i = 0; i < n; i++) a[2 * i] = a[2 * i + 1] = 0.5f * (float)sin(2.0 * PI * 110.0 * i / FS);
+    memcpy(b, a, sizeof(float) * 2 * n);
+    st = open_fx(vt, NULL, FS);
+    run(vt, st, a, n);
+    vt->reset(st);
+    run(vt, st, b, n);
+    vt->destroy(st);
+    same = 1;
+    for (i = 0; i < 2 * n; i++) same &= a[i] == b[i];
+    CHECK(same, "reset differs from a fresh instance");
+    CHECK(finite_all(a, n), "default output not finite");
+    free(a);
+    free(b);
+}
+
+/* 0x503 White 2A: transparent without the vpa; with it, both modes give a
+ * finite output that compresses a loud tone against a quiet one, and reset
+ * equals a fresh instance. */
+static void test_la2a(void)
+{
+    const sp_fx_vt *vt = find(0x503);
+    float raw[4];
+    const int n = 22050;
+    float *a = (float *)malloc(sizeof(float) * 2 * n), *b = (float *)malloc(sizeof(float) * 2 * n);
+    void *st;
+    int i, m, same = 1;
+    printf("white 2a\n");
+    for (i = 0; i < n; i++) a[2 * i] = a[2 * i + 1] = 0.3f * (float)sin(2.0 * PI * 220.0 * i / FS);
+    st = open_fx(vt, NULL, FS);
+    run(vt, st, a, n);
+    vt->destroy(st);
+    for (i = 0; i < n; i++) same &= a[2 * i] == 0.3f * (float)sin(2.0 * PI * 220.0 * i / FS);
+    if (same) {
+        printf("  curves not available (SP_TEST_VPA unset): transparent\n");
+        free(a);
+        free(b);
+        return;
+    }
+    for (i = 0; i < 4; i++) raw[i] = vt->def_raw[i];
+    raw[1] = 128.0f;
+    for (m = 0; m < 2; m++) {
+        double gq, gl;
+        raw[2] = (float)m;
+        gq = fc_gain_db(vt, raw, 0.01f, n);
+        gl = fc_gain_db(vt, raw, 0.9f, n);
+        printf("  mode %d, Peak Reduction max: gain %.2f dB at 0.01, %.2f dB at 0.9\n", m, gq, gl);
+        CHECK(gq > -60.0 && gq < 60.0 && gl > -60.0 && gl < 60.0, "mode %d gain %.2f / %.2f dB", m, gq, gl);
+        CHECK(gq - gl > 6.0, "mode %d: no compression (%.2f / %.2f dB)", m, gq, gl);
+    }
+    for (i = 0; i < n; i++) a[2 * i] = a[2 * i + 1] = 0.5f * (float)sin(2.0 * PI * 110.0 * i / FS);
+    memcpy(b, a, sizeof(float) * 2 * n);
+    st = open_fx(vt, NULL, FS);
+    run(vt, st, a, n);
+    vt->reset(st);
+    run(vt, st, b, n);
+    vt->destroy(st);
+    same = 1;
+    for (i = 0; i < 2 * n; i++) same &= a[i] == b[i];
+    CHECK(same, "reset differs from a fresh instance");
+    CHECK(finite_all(a, n), "default output not finite");
+    free(a);
+    free(b);
+}
+
+/* 0x505 Pultec: every option combination gives a finite output, reset
+ * equals a fresh instance, LF Boost raises a 30 Hz tone against a 1 kHz one
+ * and HF Atten lowers a 10 kHz tone. */
+static double pt_gain_db(const sp_fx_vt *vt, const float *raw, double f, int n)
+{
+    float *b = (float *)malloc(sizeof(float) * 2 * n);
+    double si = 0.0, so = 0.0;
+    void *st = open_fx(vt, raw, FS);
+    int i;
+    for (i = 0; i < n; i++) b[2 * i] = b[2 * i + 1] = 0.05f * (float)sin(2.0 * PI * f * i / FS);
+    run(vt, st, b, n);
+    vt->destroy(st);
+    for (i = n / 2; i < n; i++) {
+        double x = 0.05 * sin(2.0 * PI * f * i / FS);
+        si += x * x;
+        so += (double)b[2 * i] * b[2 * i];
+    }
+    free(b);
+    if (!(so > 0.0) || !isfinite(so)) return -999.0;
+    return 10.0 * log10(so / si);
+}
+
+static void test_pultec(void)
+{
+    const sp_fx_vt *vt = find(0x505);
+    float raw[7];
+    const int n = 22050;
+    float *a = (float *)malloc(sizeof(float) * 2 * n), *b = (float *)malloc(sizeof(float) * 2 * n);
+    void *st;
+    int i, lf, hf, sel, same = 1;
+    double g0, g1, h0, h1;
+    printf("pultec\n");
+    for (i = 0; i < 7; i++) raw[i] = 64.0f;
+    for (lf = 0; lf < 4; lf++)
+        for (hf = 0; hf < 7; hf++)
+            for (sel = 0; sel < 3; sel++) {
+                raw[1] = (float)lf; raw[4] = (float)hf; raw[6] = (float)sel;
+                for (i = 0; i < 4096; i++) a[2 * i] = a[2 * i + 1] = ((i * 7919) % 2001 - 1000) / 2000.0f;
+                st = open_fx(vt, raw, FS);
+                run(vt, st, a, 4096);
+                vt->destroy(st);
+                CHECK(finite_all(a, 4096), "options %d/%d/%d not finite", lf, hf, sel);
+            }
+    for (i = 0; i < n; i++) a[2 * i] = a[2 * i + 1] = 0.2f * (float)sin(2.0 * PI * 110.0 * i / FS);
+    memcpy(b, a, sizeof(float) * 2 * n);
+    st = open_fx(vt, NULL, FS);
+    run(vt, st, a, n);
+    vt->reset(st);
+    run(vt, st, b, n);
+    vt->destroy(st);
+    for (i = 0; i < 2 * n; i++) same &= a[i] == b[i];
+    CHECK(same, "reset differs from a fresh instance");
+    for (i = 0; i < 7; i++) raw[i] = vt->def_raw[i];
+    raw[1] = 1.0f;
+    g0 = pt_gain_db(vt, raw, 30.0, n) - pt_gain_db(vt, raw, 1000.0, n);
+    raw[0] = 128.0f;
+    g1 = pt_gain_db(vt, raw, 30.0, n) - pt_gain_db(vt, raw, 1000.0, n);
+    printf("  30 Hz vs 1 kHz: %.2f dB, LF Boost max %.2f dB\n", g0, g1);
+    CHECK(g1 - g0 > 3.0, "LF Boost %.2f / %.2f dB", g1, g0);
+    for (i = 0; i < 7; i++) raw[i] = vt->def_raw[i];
+    h0 = pt_gain_db(vt, raw, 10000.0, n) - pt_gain_db(vt, raw, 1000.0, n);
+    raw[5] = 128.0f;
+    h1 = pt_gain_db(vt, raw, 10000.0, n) - pt_gain_db(vt, raw, 1000.0, n);
+    printf("  10 kHz vs 1 kHz: %.2f dB, HF Atten max %.2f dB\n", h0, h1);
+    CHECK(h0 - h1 > 3.0, "HF Atten %.2f / %.2f dB", h1, h0);
+    free(a);
+    free(b);
+}
+
+/* 0x506 Tape Echo: transparent without the vpa; with it, a short burst comes
+ * back about A/B Time later (first echo between 300 and 700 ms at the
+ * default 497 ms, the tape gliding from its start position), Dry Filter Off
+ * with both volumes at 0 gives the input back, and reset equals a fresh
+ * instance. */
+static double te_energy(const float *b, int i0, int i1, int c)
+{
+    double e = 0.0;
+    int i;
+    for (i = i0; i < i1; i++) e += (double)b[2 * i + c] * b[2 * i + c];
+    return e;
+}
+
+static void test_tape_echo(void)
+{
+    const sp_fx_vt *vt = find(0x506);
+    float raw[8];
+    const int n = 44100, nb = 2205;
+    float *a = (float *)malloc(sizeof(float) * 2 * n), *b = (float *)malloc(sizeof(float) * 2 * n);
+    void *st;
+    int i, c, same = 1;
+    printf("tape echo\n");
+    for (i = 0; i < n; i++) a[2 * i] = a[2 * i + 1] = i < nb ? 0.3f * (float)sin(2.0 * PI * 440.0 * i / FS) : 0.0f;
+    memcpy(b, a, sizeof(float) * 2 * n);
+    st = open_fx(vt, NULL, FS);
+    run(vt, st, a, n);
+    for (i = 0; i < 2 * n; i++) same &= a[i] == b[i];
+    if (!same) { /* the repeats die out: peak of the 9th second of silence */
+        float *z = (float *)calloc(2 * (size_t)n, sizeof(float));
+        int k;
+        for (k = 0; k < 8 && z; k++) {
+            memset(z, 0, sizeof(float) * 2 * n);
+            run(vt, st, z, n);
+        }
+        if (z) {
+            printf("  peak after 9 s: %.3g\n", peak(z, n));
+            CHECK(peak(z, n) < 1e-2f * peak(a, n), "repeats do not die out (%g)", peak(z, n));
+        }
+        free(z);
+    }
+    vt->destroy(st);
+    if (same) {
+        printf("  curves not available (SP_TEST_VPA unset): transparent\n");
+        free(a);
+        free(b);
+        return;
+    }
+    CHECK(finite_all(a, n), "default output not finite");
+    for (c = 0; c < 2; c++) {
+        double eb = te_energy(a, 0, nb, c), e1 = te_energy(a, 13230, 30870, c), eq = te_energy(a, nb + 2205, 13230, c);
+        printf("  ch %d: burst %.3g, gap %.3g, first echo %.3g\n", c, eb, eq, e1);
+        CHECK(e1 > eb * 1e-3, "ch %d: no echo (%.3g / %.3g)", c, e1, eb);
+        CHECK(eq < e1 * 1e-2, "ch %d: gap not quiet (%.3g / %.3g)", c, eq, e1);
+    }
+    for (i = 0; i < 8; i++) raw[i] = vt->def_raw[i];
+    raw[3] = raw[4] = 0.0f;
+    raw[7] = 1.0f;
+    memcpy(a, b, sizeof(float) * 2 * n);
+    st = open_fx(vt, raw, FS);
+    run(vt, st, a, n);
+    vt->destroy(st);
+    same = 1;
+    for (i = 0; i < 2 * n; i++) same &= a[i] == b[i];
+    CHECK(same, "Dry Filter Off, volumes 0: output differs from the input");
+    for (i = 0; i < n; i++) a[2 * i] = a[2 * i + 1] = 0.5f * (float)sin(2.0 * PI * 110.0 * i / FS);
+    memcpy(b, a, sizeof(float) * 2 * n);
+    st = open_fx(vt, NULL, FS);
+    run(vt, st, a, n);
+    vt->reset(st);
+    run(vt, st, b, n);
+    vt->destroy(st);
+    same = 1;
+    for (i = 0; i < 2 * n; i++) same &= a[i] == b[i];
+    CHECK(same, "reset differs from a fresh instance");
+    free(a);
+    free(b);
+}
+
 int main(void)
 {
     test_table();
@@ -318,6 +923,17 @@ int main(void)
     test_compressor();
     test_chstrip();
     test_wah();
+    test_screamer();
+    test_amp_svt();
+    test_jazz_amp();
+    test_vintage_t();
+    test_brit_lead2();
+    test_modern_lead();
+    test_1176();
+    test_la2a();
+    test_fairchild();
+    test_pultec();
+    test_tape_echo();
     if (g_fail) {
         printf("test_fx_filt: %d FAIL\n", g_fail);
         return 1;

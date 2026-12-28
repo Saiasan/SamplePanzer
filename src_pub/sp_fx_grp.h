@@ -1,4 +1,4 @@
-/* sp_fx_grp.h - effect group tables of the public edition (lots L6-L8).
+/* sp_fx_grp.h - effect group tables of SamplePanzer (lots L6-L8).
  *
  * Each group file (sp_fx_grp_mod.c, sp_fx_grp_filt.c, sp_fx_grp_rev.c)
  * defines one NULL-terminated table of effect vtables. sp_fx_chain.c

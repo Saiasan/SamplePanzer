@@ -11,12 +11,17 @@ import os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "vst", "params.json")
 
-# st_engine.c TYPES: original FX menu order and names, effects ported later appended at the end.
-FX_TYPES = ["EMPTY", "Reverb", "Ambience", "Reverb Delay", "Spring Reverb", "Delay", "Filter", "Envelope Filter",
-            "Wah-Wah", "Chorus", "Multi Chorus", "Phaser", "AM Modulation", "FM Modulation", "Flanger", "Auto Pan", "Tremolo",
-            "Rotary Speaker", "Lo-Fi", "Distortion", "Phonograph", "ToneControl", "Cabinet", "Parametriq EQ",
-            "Compressor", "Limiter", "Slicer", "EQ/COMP", "Multi Filter", "Envelope Flanger", "Crusher",
-            "Overdrive", "PreAmp", "Channel Strip", "CSReverb"]
+# FX menu (src_ui/ui_fxtypes.h UI_FX_TYPES): fx_type value = index, 0 = EMPTY.
+# Read from the header so the range follows every effect appended there (0.2.4: it stopped at CSReverb).
+def _fx_types():
+    import re
+    with open(os.path.join(HERE, "..", "src_ui", "ui_fxtypes.h"), encoding="utf-8") as f:
+        src = f.read()
+    body = src[src.index("UI_FX_TYPES[] = {"):src.index("};", src.index("UI_FX_TYPES[] = {"))]
+    return ["EMPTY"] + re.findall(r'\{(?:0x[0-9a-fA-F]+|0), *\d+, *\d+, *"([^"]+)"\}', body)
+
+
+FX_TYPES = _fx_types()
 
 # key, name, min, max, extra (st_edit.c st_edit_defs order)
 EDITS = [("transpose", "Transpose", -24, 24, {}), ("fine", "Fine Tune", -50, 50, {}),
@@ -37,11 +42,11 @@ EDITS2 = [("env2_filter", "Env2 Filter", -100, 100, {}), ("env2_pitch", "Env2 Pi
           ("vel_amp", "Vel Amp", -60, 60, {}), ("vel_filter", "Vel Filter", -100, 100, {}),
           ("vel_pitch", "Vel Pitch", -240, 240, {}), ("vel_res", "Vel Reso", -100, 100, {}),
           ("vel_lfo", "Vel LFO Depth", -100, 100, {}), ("vel_env2s", "Vel Env2 Sustain", -60, 60, {}),
-          ("lfo_level", "LFO1 Level", -60, 60, {}), ("lfo_pitch", "LFO1 Pitch", -240, 240, {}),
+          ("lfo_level", "LFO1 Level", -60, 60, {}), ("lfo_pitch", "LFO1 Pitch", -480, 480, {}),
           ("lfo_filter", "LFO1 Filter", -100, 100, {}), ("lfo_free", "LFO1 Free Run", 0, 2, {"qlink_ticks": 6}),
           ("lfo2_shape", "LFO2 Shape", 0, 5, {"qlink_ticks": 6}), ("lfo2_rate", "LFO2 Rate", -63, 63, {}),
           ("lfo2_depth", "LFO2 Depth", -100, 100, {}), ("lfo2_level", "LFO2 Level", -60, 60, {}),
-          ("lfo2_pitch", "LFO2 Pitch", -240, 240, {}), ("lfo2_filter", "LFO2 Filter", -100, 100, {}),
+          ("lfo2_pitch", "LFO2 Pitch", -480, 480, {}), ("lfo2_filter", "LFO2 Filter", -100, 100, {}),
           ("lfo2_pan", "LFO2 Pan", -60, 60, {}), ("bender", "Bend Range", -24, 24, {}),
           ("part_transp", "Part Transpose", -48, 48, {}), ("key_lo", "Key Low", 0, 127, {}),
           ("key_hi", "Key High", -127, 0, {}), ("vel_lo", "Vel Low", 0, 126, {}), ("vel_hi", "Vel High", -126, 0, {}),
@@ -71,7 +76,7 @@ def tsel(key, name):
 
 def main():
     L = []
-    L.append(p("sound", "Sound", 0, 4095, display="int", dynamic_display=True, refresh_display=True, nudge_pct=2))
+    L.append(p("sound", "Sound", 0, 16383, display="int", dynamic_display=True, refresh_display=True, nudge_pct=2))
     L.append(momentary("sound_prev", "Sound -", refresh_display=True))
     L.append(momentary("sound_next", "Sound +", refresh_display=True))
     L.append(p("cat", "Group", 0, 31, display="int", dynamic_display=True, refresh_display=True, nudge_pct=2))
@@ -181,6 +186,66 @@ def main():
     # 0.2.0: global FX switches (bottom of the FX page): master bypass, BPM SYNC of every slot
     L.append(p("fx_gon", "FX On (all)", 0, 1, 1, refresh_display=True, display="int"))
     L.append(p("fx_gsync", "FX BPM Sync (all)", 0, 1, 0, refresh_display=True, display="int"))
+    # 0.2.x: SAVE page, user presets .pnz (src_ui/ui_pnz.h), keyboard as in EXVEE 80
+    L.append(p("save_cat", "Save Type", 0, 14, 14, display="int", dynamic_display=True, refresh_display=True,
+               qlink_ticks=15))
+    L.append(p("save_cpos", "Save Cursor", 0, 23, 0, display="int", dynamic_display=True, refresh_display=True))
+    L.append(p("save_char", "Save Character", 0, 94, 0, display="int", dynamic_display=True, refresh_display=True))
+    L.append(momentary("save_do", "Save", refresh_display=True))
+    L.append(p("save_lower", "Lower Case", 0, 1, 0, refresh_display=True))
+    L.append(text("save_name", "Save Name"))
+    L.append(text("save_info", "Save Info"))
+    kb = [c for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"] + [
+        "space", "left", "right", "back", "clear", "minus", "dot", "plus", "under", "apos", "excl", "amp",
+        "paren_l", "paren_r", "hash"]
+    for k in kb:
+        L.append(momentary("kb_" + k, "Key " + k, refresh_display=True))
+    # SF2 / SFZ import into the User bank (SETUP page)
+    L.append(momentary("lib_import", "Import Sounds", refresh_display=True))
+    # SF2 / SFZ preview without import (SETUP page, 0.2.x)
+    L.append(momentary("lib_preview", "Preview Sound", refresh_display=True))
+    # 0.2.4: FX type picker (layout popup on the FX page); same value as fx_type, an option list for the popup only
+    L.append(p("fx_pick", "FX Type List", 0, len(FX_TYPES) - 1, refresh_display=True, display="int",
+               dynamic_display=True, options=FX_TYPES))
+    # 0.2.6: level per engine (SETUP), dB; defaults in src_ui/ui_gain.h (ST3 +7 measured on 9 pianos)
+    for k, nm, d in (("gain_st2", "ST2 Level", 0), ("gain_st3", "ST3 Level", 7),
+                     ("gain_sf2", "SF2 Level", 0), ("gain_sfz", "SFZ Level", 0)):
+        L.append(p(k, nm, -24, 24, d, display="int", dynamic_display=True, refresh_display=True))
+    # 0.2.6: ST3 filter type (popup) and slope in dB; names in src_ui/ui_filter3.h
+    L.append(p("ftype3", "Filter Type ST3", 0, 17, refresh_display=True, display="int", dynamic_display=True,
+               options=["PRESET", "Off", "VCF Low Pass", "VCF High Pass", "VCF Band Pass", "M Ladder Low Pass",
+                        "M Ladder High Pass", "M Ladder Band Pass", "Ladder Peak", "Ladder Notch", "Formant",
+                        "Phaser", "O-Type Low Pass", "O-Type High Pass", "O-Type Band Pass", "O-Type Notch",
+                        "C-Type Low Pass", "R-Type Low Pass"]))
+    L.append(p("slope3", "Filter Slope dB", 0, 4, refresh_display=True, display="int", dynamic_display=True,
+               qlink_ticks=6, options=["PRESET", "6 dB", "12 dB", "18 dB", "24 dB"]))
+    # 0.2.6: LFO 1 phase (degrees) and fade of the region engine (ST3), FREE RUN switch
+    # (the 0..2 lfo_free stays for old projects, hidden)
+    L.append(p("lfo_phase", "LFO1 Phase", -180, 180, display="int", dynamic_display=True, refresh_display=True))
+    L.append(p("lfo_fade", "LFO1 Fade", -63, 63, display="int", dynamic_display=True, refresh_display=True))
+    L.append(p("lfo_free_sw", "LFO1 Free Run Sw", 0, 1, 0, display="int", dynamic_display=True, refresh_display=True))
+    # 0.2.8: cutoff knob of the pages, 20 Hz .. 20 kHz; "cutoff" (steps around the preset) stays for older projects
+    L.append(p("cut_abs", "Cutoff Freq", -63, 63, 0, display="int", dynamic_display=True, refresh_display=True, nudge_pct=2))
+    # 0.2.9: pitch amounts on an even knob (src_ui/ui_pitchk.h); the old keys stay for older projects
+    # (LFO amounts from 0, 0.2.9.1)
+    for k, nm, lo in (("lfo_pitch_k", "LFO1 Pitch Knob", 0), ("lfo2_pitch_k", "LFO2 Pitch Knob", 0),
+                      ("env2_pitch_k", "Env2 Pitch Knob", -63), ("vel_pitch_k", "Vel Pitch Knob", -63)):
+        L.append(p(k, nm, lo, 63, 0, display="int", dynamic_display=True, refresh_display=True, nudge_pct=2))
+    for k, nm in (("lfo_depth_k", "LFO1 Depth Knob"), ("lfo2_depth_k", "LFO2 Depth Knob")):
+        L.append(p(k, nm, 0, 100, 0, display="int", dynamic_display=True, refresh_display=True, nudge_pct=2))
+    # 0.2.9: macros 5..8 of the ST3 sounds
+    for m in "efgh":
+        L.append(p("macro_" + m, "Macro " + m.upper(), 0, 127, 64, display="int", dynamic_name=True,
+                   dynamic_display=True, nudge_pct=2))
+    for m in "efgh":
+        L.append(text("macro_d" + m, "Macro %s Info" % m.upper()))
+    # 0.2.9.1: LFO amounts from 0 to the maximum of the original
+    for k, nm, hi in (("lfo_level_k", "LFO1 Level Knob", 60), ("lfo_filter_k", "LFO1 Filter Knob", 100),
+                      ("lfo2_level_k", "LFO2 Level Knob", 60), ("lfo2_filter_k", "LFO2 Filter Knob", 100)):
+        L.append(p(k, nm, 0, hi, 0, display="int", dynamic_display=True, refresh_display=True, nudge_pct=2))
+    # 0.3.3: SAVE page, the letters of the name one by one (the cursor's is lit)
+    for i in range(1, 25):
+        L.append(tsel("save_ch_%d" % i, "Save Letter %d" % i))
     keys = [q["key"] for q in L]
     assert len(keys) == len(set(keys))
     with open(OUT, "w", encoding="utf-8", newline="\n") as f:

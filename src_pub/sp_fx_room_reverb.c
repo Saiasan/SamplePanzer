@@ -1,4 +1,4 @@
-/* sp_fx_room_reverb.c - Room Reverb (effect id 0x4c9), public edition.
+/* sp_fx_room_reverb.c - Room Reverb (effect id 0x4c9).
  *
  * Clean-room: handoff/specs_pub/0x4c9_room_reverb.md only.
  * One 16384-sample line per channel holding a main loop and five all-pass

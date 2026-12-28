@@ -1,4 +1,4 @@
-/* sp_fx_plate_reverb.c - Plate Reverb (effect id 0x4c4), public edition.
+/* sp_fx_plate_reverb.c - Plate Reverb (effect id 0x4c4).
  *
  * Clean-room: handoff/specs_pub/0x4c4_reverb_plate.md, sections 5 and 6
  * (they replace sections 2-4 where they disagree).

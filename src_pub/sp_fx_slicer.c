@@ -1,4 +1,4 @@
-/* sp_fx_slicer.c - Slicer (effect id 0x4b8), public edition.
+/* sp_fx_slicer.c - Slicer (effect id 0x4b8).
  *
  * Clean-room: handoff/specs_pub/0x4b8_slicer.md only.
  * Pattern gate: a table of 50 patterns of 64 binary steps (plus the
@@ -22,6 +22,7 @@ typedef struct {
     int have;
     int pattern;             /* 0..50 */
     uint32_t step;           /* frames per step (+0x44), >= 1 */
+    float div;               /* ST3 tempo division in beats, 0 = none */
     float gain0;             /* gain of the 0 steps (+0x48) */
     uint32_t phase;          /* 0..63 (+0x4c) */
     uint32_t left;           /* frames left in the current step (+0x50) */
@@ -91,9 +92,10 @@ static const char k_pat[SLICER_NPAT][65] = {
     "1000110011111100000000000000000000000000000000000000000000000000",
 };
 
-static uint32_t step_from_tempo(float spb)
+/* ST3 division: two steps per division; else 1/8 beat. */
+static uint32_t step_from_tempo(float spb, float div)
 {
-    int s = (int)(spb * 0.125f);
+    int s = (int)(spb * (div > 0.0f ? div * 0.5f : 0.125f));
     return s < 1 ? 1u : (uint32_t)s;
 }
 
@@ -119,7 +121,7 @@ static void *slicer_create(void)
     if (!s) return NULL;
     s->fs = 44100.0f;
     s->spb = 22050.0f;
-    s->step = step_from_tempo(s->spb);
+    s->step = step_from_tempo(s->spb, 0.0f);
     s->left = s->step;
     return s;
 }
@@ -129,7 +131,7 @@ static void slicer_destroy(void *st) { free(st); }
 static void slicer_setup(void *st, float fs, uint32_t mode)
 {
     slicer_t *s = (slicer_t *)st;
-    (void)mode;
+    s->div = sp_fx_div_beats(mode);
     s->fs = fs;
     s->spb = fs * 0.5f;           /* fs*60/120, section 6 */
     s->tempo_dirty = 1;
@@ -167,9 +169,10 @@ static void slicer_set_params(void *st, const float *p, uint32_t changed)
      * anomaly 2) when the knob moves after the first call [INFERE]. */
     if ((changed & 8u) && s->have && p[3] != s->trig) s->phase = 0;
     s->trig = p[3];
-    if (changed & 16u) s->step = step_from_freq(s->fs, p[4]);
+    if ((changed & 16u) && s->div > 0.0f) s->tempo_dirty = 1;   /* division wins */
+    else if (changed & 16u) s->step = step_from_freq(s->fs, p[4]);
     if (s->tempo_dirty) {         /* tempo after Freq: it wins (section 11) */
-        s->step = step_from_tempo(s->spb);
+        s->step = step_from_tempo(s->spb, s->div);
         s->tempo_dirty = 0;
     }
     if (!s->have) {
@@ -178,7 +181,7 @@ static void slicer_set_params(void *st, const float *p, uint32_t changed)
          * move after the setup (the knob leaves its default value), so the
          * Freq law then replaces the tempo step; the step under way keeps
          * its length. */
-        if (p[4] != k_def[4] * SP_RAW_SCALE) s->step = step_from_freq(s->fs, p[4]);
+        if (p[4] != k_def[4] * SP_RAW_SCALE && !(s->div > 0.0f)) s->step = step_from_freq(s->fs, p[4]);
     }
     s->have = 1;
 }

@@ -1,4 +1,4 @@
-/* sp_fx_hall_reverb.c - Hall Reverb (effect id 0x4c5), public edition.
+/* sp_fx_hall_reverb.c - Hall Reverb (effect id 0x4c5).
  *
  * Clean-room: handoff/specs_pub/0x4c5_reverb_hall.md only.
  * Two crossed delay lines in a loop, two chains of four Schroeder all-passes

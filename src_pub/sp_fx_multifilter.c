@@ -1,4 +1,4 @@
-/* sp_fx_multifilter.c - Multi Filter (effect id 0x4e3), public edition.
+/* sp_fx_multifilter.c - Multi Filter (effect id 0x4e3).
  *
  * Clean-room: handoff/specs_pub/0x4e3_multi_filter.md.
  * Chamberlin state-variable filter run twice per frame on the same input

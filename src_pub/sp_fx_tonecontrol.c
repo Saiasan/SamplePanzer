@@ -1,4 +1,4 @@
-/* sp_fx_tonecontrol.c - Tone Control (effect id 0x4e4), public edition.
+/* sp_fx_tonecontrol.c - Tone Control (effect id 0x4e4).
  *
  * Clean-room: handoff/specs_pub/0x4e4_tone_control.md (sections 4-9).
  * Passive 3-knob tone stack solved as a 9-state linear system per channel

@@ -1,4 +1,4 @@
-/* sp_fx_leslie.c - Rotary Speaker / Leslie (effect id 0x4ca), public edition.
+/* sp_fx_leslie.c - Rotary Speaker / Leslie (effect id 0x4ca).
  *
  * Clean-room: handoff/specs_pub/0x4ca_leslie.md only (sections 4-6, recipe 9).
  * Two rotors fed by a soft-clipped, gained input:

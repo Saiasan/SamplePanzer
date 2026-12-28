@@ -1,4 +1,4 @@
-/* Output peak limiter, shared by both editions.
+/* Output peak limiter.
  *
  * The plugin's output is int16: anything past full scale is clipped hard and
  * sounds harsh (a loud chord at velocity 127). A host working in float shows
@@ -17,6 +17,8 @@
 
 #include <math.h>
 #include <stdint.h>
+
+#include "ui_finite.h"
 
 #define UI_LIM_LA 64
 #define UI_LIM_THR 0.977f          /* -0.2 dBFS */
@@ -49,9 +51,13 @@ static inline void ui_lim_init(ui_lim_t *m, float fs)
 /* One stereo frame in place (full scale = 1.0). */
 static inline void ui_lim_frame(ui_lim_t *m, float *l, float *r)
 {
-    float al = fabsf(*l), ar = fabsf(*r), pk = al > ar ? al : ar;
-    float need = pk > UI_LIM_THR ? UI_LIM_THR / pk : 1.0f, h, avg;
+    float al, ar, pk, need, h, avg;
     int k;
+    if (!ui_finite(*l) || !ui_finite(*r)) *l = *r = 0.0f;   /* a NaN would stay in the gain for good */
+    al = fabsf(*l);
+    ar = fabsf(*r);
+    pk = al > ar ? al : ar;
+    need = pk > UI_LIM_THR ? UI_LIM_THR / pk : 1.0f;
     /* sliding minimum of the needed gain over the last UI_LIM_LA frames:
      * drop what leaves the window, then what the new value hides */
     while (m->qn > 0 && m->t - m->ht[m->qh] >= UI_LIM_LA) {

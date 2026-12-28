@@ -1,4 +1,4 @@
-/* sp_fx_wah.c - Wah-Wah (effect id 0x4cb), public edition.
+/* sp_fx_wah.c - Wah-Wah (effect id 0x4cb).
  *
  * Clean-room: handoff/specs_pub/0x4cb_wah.md only (recipe section 13).
  * One resonant band-pass whose centre follows the Wah knob plus an

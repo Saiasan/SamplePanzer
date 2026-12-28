@@ -1,4 +1,4 @@
-/* sp_psts.c - SamplePanzer public edition, PS-TS / STRETCH reader (lot L4).
+/* sp_psts.c - SamplePanzer, PS-TS / STRETCH reader (lot L4).
  *
  * Clean-room implementation of handoff/specs_pub/engine_psts.md. Laws cited
  * by section number; every port decision not in the spec is tagged [INFERE].

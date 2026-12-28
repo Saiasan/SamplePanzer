@@ -1,4 +1,4 @@
-/* sp_fx_flanger.c - Flanger (effect id 0x4ba), public edition.
+/* sp_fx_flanger.c - Flanger (effect id 0x4ba).
  *
  * Clean-room: handoff/specs_pub/0x4ba_flanger.md only.
  * Two modulated delay voices (L, R), triangle LFO in anti-phase, 2-sample

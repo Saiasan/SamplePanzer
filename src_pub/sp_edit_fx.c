@@ -1,10 +1,12 @@
-/* sp_edit_fx.c - SamplePanzer public edition, FX page of the editor (P3-L5).
+/* sp_edit_fx.c - SamplePanzer, FX page of the editor (P3-L5).
  *
  * Clean-room: handoff/specs_pub (engine_edit.md, effect registry of
  * sp_fx_chain.h). See sp_edit_fx.h.
  */
 #include "sp_edit_fx.h"
 #include "ui_fmt.h"
+#include "ui_fx3.h"
+#include "ui_fxsync.h"
 #include "ui_fxtypes.h"
 #include "ui_keys.h"
 
@@ -89,6 +91,7 @@ void sp_fxedit_set_type(sp_fxedit_t *f, int slot, int type)
     if (f->s[slot].type == type) return;
     f->s[slot].type = type;
     f->s[slot].mask = 0;          /* knobs restart from the type's defaults */
+    f->s[slot].div = 0;
     f->s[slot].sync = -1;         /* BPM SYNC comes from the preset slot again (0.1.24) */
 }
 
@@ -121,8 +124,9 @@ int sp_fxedit_slots(const sp_fxedit_t *f, const sp_preset_t *p, sp_fx_slot_t *ou
             /* keep the preset slot's tempo / CC1 flags; bit 2 = Filter or Envelope Filter */
             const ui_fx_type_t *ft = ui_fx_type(o->type - 1);
             uint32_t m = ui_fx_type_mode(ft, i < p->nslots ? s->mode : 0u);
-            sp_fx_inst_t def;            /* choice knobs store the choice number, as the internal */
+            sp_fx_inst_t def;            /* choice knobs store the choice number */
             if (!ft || !ft->sync) m &= ~1u;   /* no tempo: BPM SYNC off (0.1.24) */
+            m &= 0xffu;                  /* an ST3 tempo division belongs to the old effect */
             memset(&def, 0, sizeof def);
             def.id = r ? r->id : SP_FX_ID_EMPTY;
             memset(s, 0, sizeof *s);
@@ -132,7 +136,7 @@ int sp_fxedit_slots(const sp_fxedit_t *f, const sp_preset_t *p, sp_fx_slot_t *ou
             s->reg_type = -1;
             s->source = SP_SLOT_SRC_STH;
             s->nraw = SP_SLOT_KNOBS;
-            /* defaults as the internal def_value: a choice knob's default is a knob
+            /* defaults: a choice knob's default is a knob
                position turned into its choice number (Delay Mode 80 -> 2 Mono),
                the Filter mode keeps its code (0.1.24) */
             for (k = 0; k < SP_SLOT_KNOBS; k++) {
@@ -142,6 +146,7 @@ int sp_fxedit_slots(const sp_fxedit_t *f, const sp_preset_t *p, sp_fx_slot_t *ou
         }
         if (o->on >= 0) s->present = o->on;
         if (o->sync >= 0) s->mode = (s->mode & ~1u) | (o->sync ? 1u : 0u);
+        if (o->div) s->mode = (s->mode & ~UI_FXS_DIVS) | o->div;
         if (o->type >= 2 && !(ui_fx_type(o->type - 1) && ui_fx_type(o->type - 1)->sync)) s->mode &= ~1u;
         for (k = 0; k < SP_SLOT_KNOBS; k++) {
             if (!(o->mask & (1u << k))) continue;
@@ -166,6 +171,7 @@ int sp_fxedit_save(const sp_fxedit_t *f, int slot, char *buf, int len)
     for (k = 0; k < SP_SLOT_KNOBS && n > 0 && n < len; k++)
         n += snprintf(buf + n, (size_t)(len - n), ",%d", (int)lrintf(o->raw[k]));
     if (n > 0 && n < len) n += snprintf(buf + n, (size_t)(len - n), ",%d", o->sync);
+    if (o->div && n > 0 && n < len) n += snprintf(buf + n, (size_t)(len - n), ",%u", (unsigned)o->div);
     return n < len ? n : len - 1;
 }
 
@@ -181,9 +187,11 @@ void sp_fxedit_load(sp_fxedit_t *f, int slot, const char *text)
     if (*end == ',') o->mask = (unsigned)strtoul(end + 1, &end, 10) & 0xffu;
     for (k = 0; k < SP_SLOT_KNOBS && *end == ','; k++) {
         long v = strtol(end + 1, &end, 10);
-        o->raw[k] = v < 0 ? 0.0f : v > 127 ? 127.0f : (float)v;   /* hand-edited states */
+        o->raw[k] = v < 0 ? 0.0f : v > 127 ? 127.5f : (float)v;   /* 128: the end of the knob */
     }
     o->sync = *end == ',' ? (int)strtol(end + 1, &end, 10) : -1;   /* older states: none */
+    o->div = *end == ',' ? (uint32_t)strtoul(end + 1, &end, 10) & UI_FXS_DIVS : 0u;   /* 0.2.9 */
+    if (!(o->div & UI_FXS_USER)) o->div = 0;
     if (o->sync > 1) o->sync = 1;
     if (o->sync < -1) o->sync = -1;
     if (o->type < 0 || o->type >= sp_fxedit_type_count()) o->type = 0;
@@ -194,7 +202,8 @@ void sp_fxedit_load(sp_fxedit_t *f, int slot, const char *text)
 int sp_fxedit_has_tempo(uint32_t id)
 {
     /* Delay, Filter / Envelope Filter, Flanger, Auto Pan, Tremolo, Slicer */
-    return id == 0x4b4u || id == 0x4b3u || id == 0x4bau || id == 0x4b6u || id == 0x4b5u || id == 0x4b8u;
+    return id == 0x4b4u || id == 0x4b3u || id == 0x4bau || id == 0x4b6u || id == 0x4b5u || id == 0x4b8u
+           || ui_fxsync_has(id);   /* 0.2.9: ST3 effects with a rate or a time */
 }
 
 int sp_fxedit_div_knob(const sp_fx_inst_t *in, int i)
@@ -241,6 +250,13 @@ static const struct { uint16_t id; uint8_t i, n; const char *s; } k_choices[] = 
     {0x4e5u, 2, 2, "Near|Far"},
     {0x4e5u, 3, 2, "In Axis|Off Axis"},
     {0x4e8u, 0, 7, "Clean|Brit AC|Mellow|Crunch|Lead1|Lead2|Fuzz"},
+    /* SampleTank 3 effects: names in src_ui/ui_fx3.h */
+    {0x4f3u, 0, 5, NULL}, {0x4f3u, 7, 5, NULL}, {0x4f6u, 3, 3, NULL}, {0x4fau, 7, 3, NULL},
+    {0x4fbu, 1, 4, NULL}, {0x4fbu, 4, 5, NULL}, {0x4fcu, 0, 2, NULL}, {0x4fcu, 4, 2, NULL},
+    {0x4feu, 2, 2, NULL}, {0x4ffu, 0, 2, NULL}, {0x500u, 2, 2, NULL}, {0x502u, 1, 5, NULL},
+    {0x503u, 2, 2, NULL}, {0x504u, 0, 6, NULL}, {0x505u, 1, 4, NULL}, {0x505u, 4, 7, NULL},
+    {0x505u, 6, 3, NULL}, {0x506u, 7, 2, NULL}, {0x509u, 0, 18, NULL}, {0x50au, 0, 10, NULL},
+    {0x50au, 5, 2, NULL}, {0x50bu, 1, 2, NULL},
 };
 
 static const uint8_t k_filtcodes[9] = {1, 9, 17, 2, 10, 18, 4, 12, 20};
@@ -271,9 +287,23 @@ float sp_fxedit_knob_raw(const sp_fx_inst_t *in, int i, int v)
     int k = choice_of(in, i), x;
     if (v < 0) v = 0;
     if (v > 127) v = 127;
-    if (k < 0) return (float)v;
+    if (k < 0) return ui_fx3_is(in->id) ? ui_fx3_raw(v) : (float)v;
     x = (int)((k_choices[k].n - 1 + 0.999999) * v / 127.0);   /* the original's rounding */
     if (x > k_choices[k].n - 1) x = k_choices[k].n - 1;
+    return in->id == 0x4b3u ? (float)k_filtcodes[x] : (float)x;
+}
+
+int sp_fxedit_choice(const sp_fx_inst_t *in, int i, float bpm, int *n)
+{
+    int k = choice_of(in, i);
+    if (k >= 0) return *n = k_choices[k].n, choice_index(in, k, in->raw[i]);
+    if (sp_fxedit_div_knob(in, i)) return *n = 9, ui_div_index(in->raw[i]);
+    return ui_fxsync_get(in->id, in->mode, i, in->raw, bpm, n);
+}
+
+float sp_fxedit_choice_raw(const sp_fx_inst_t *in, int i, int x)
+{
+    if (sp_fxedit_div_knob(in, i)) return UI_DIV_T[x];
     return in->id == 0x4b3u ? (float)k_filtcodes[x] : (float)x;
 }
 
@@ -291,12 +321,13 @@ static int choice_text(const sp_fx_inst_t *in, int i, char *buf, int len)
     const char *p;
     if (k < 0) return -1;
     x = choice_index(in, k, in->raw[i]);
-    if (!k_choices[k].s) {                      /* numbered choices */
+    p = k_choices[k].s ? k_choices[k].s : ui_fx3_labels(in->id, i);
+    if (!p) {                      /* numbered choices */
         n = snprintf(buf, (size_t)len, "%d", x + 1);
         return n < len ? n : len - 1;
     }
     {
-        for (p = k_choices[k].s; x > 0 && *p; p++)
+        for (; x > 0 && *p; p++)
             if (*p == '|') x--;
         n = 0;
         while (p[n] && p[n] != '|' && n < len - 1) {
@@ -329,7 +360,7 @@ int sp_fxedit_pname(const sp_fx_chain_t *c, int slot, int i, char *buf, int len)
     return n < len ? n : len - 1;
 }
 
-int sp_fxedit_pdisplay(const sp_fx_chain_t *c, int slot, int i, char *buf, int len)
+int sp_fxedit_pdisplay(const sp_fx_chain_t *c, int slot, int i, float bpm, char *buf, int len)
 {
     const sp_fx_inst_t *in = c && slot >= 0 && slot < c->nslots && slot < SP_MAX_SLOTS ? &c->slot[slot] : NULL;
     const char *u;
@@ -337,7 +368,7 @@ int sp_fxedit_pdisplay(const sp_fx_chain_t *c, int slot, int i, char *buf, int l
     int n;
     i = sp_fxedit_vis(in, i);
     in = live(c, slot, i);
-    if (!in) {                 /* no knob here: empty, as on the internal edition */
+    if (!in) {                 /* no knob here: empty */
         if (len > 0) buf[0] = 0;
         return 0;
     }
@@ -350,6 +381,16 @@ int sp_fxedit_pdisplay(const sp_fx_chain_t *c, int slot, int i, char *buf, int l
     if (sp_fxedit_div_knob(in, i)) {            /* BPM SYNC: a division */
         n = snprintf(buf, (size_t)len, "%s", UI_DIV_N[ui_div_index(in->raw[i])]);
         return n < len ? n : len - 1;
+    }
+    if ((n = ui_fxsync_display(in->id, in->mode, i, in->raw, bpm, buf, len)) > 0) return n < len ? n : len - 1;
+    {   /* ST3 tempo division in the slot mode (0.2.3): the synced knob shows it */
+        unsigned dn = (in->mode >> 8) & 0xffu, dk = (in->mode >> 16) & 3u;
+        int sj = in->id == 0x4b8u ? 4 : (in->id == 0x4e2u || in->id == 0x4edu) ? 0
+               : (in->id == 0x4b5u || in->id == 0x4b6u || in->id == 0x4bbu) ? 1 : -1;
+        if (dn && (in->mode & 1u) && i == sj) {
+            n = snprintf(buf, (size_t)len, "1/%u%s", dn, dk == 1u ? "t" : dk == 2u ? "d" : "");
+            return n < len ? n : len - 1;
+        }
     }
     if ((in->id == 0x4b5u || in->id == 0x4b6u) && i == 1 && (in->mode & 1u)) {
         /* Speed with BPM SYNC: rate per beat, as the effect runs it.
@@ -382,6 +423,7 @@ int sp_fxedit_pdisplay(const sp_fx_chain_t *c, int slot, int i, char *buf, int l
         n = ui_fmt_num(buf, len, in->raw[i] / 60.0f, u);
         return n < len ? n : len - 1;
     }
+    if ((n = ui_fx3_text(in->id, i, in->raw, buf, len)) >= 0) return n < len ? n : len - 1;
     if (in->vt->law) {
         /* law input = raw / 128, the parameter table's scale [INFERE] */
         x = in->vt->law(i, in->raw[i] / 128.0f);

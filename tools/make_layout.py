@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes vst/layout.conf (SamplePanzer MPC skin: HOME, BROWSE, SYNTH/MACRO,
-ENVELOPES, FX, LFO, VELOCITY, SETUP).
+ENVELOPES, FX, LFO, VELOCITY, SAVE, SETUP, IMPORT).
 
 Coordinates are layout pixels (1280 x 800, plugin area from y = 86); the
 artwork from tools/make_art.py uses the same numbers (WHEELS, ENV_* ...).
@@ -41,7 +41,7 @@ theme_seg_active_tx=eef0f2
 import make_home  # noqa: E402  (painted HOME picture: knob positions)
 
 # road wheels rear to front, then the star badge (tools/make_home.py KNOBS)
-HOME_KNOBS = [("TRANSPOSE", "transpose"), ("CUTOFF", "cutoff"), ("RESO", "reso"), ("ATTACK", "amp_a"),
+HOME_KNOBS = [("TRANSPOSE", "transpose"), ("CUTOFF", "cut_abs"), ("RESO", "reso"), ("ATTACK", "amp_a"),
               ("DECAY", "amp_d"), ("RELEASE", "amp_r"), ("PAN", "pan"), ("VOLUME", "level")]
 
 
@@ -64,7 +64,7 @@ def home():
                      % (cx, cy - r - 30, key))
     # Q-Links in the physical order of the wheels, rear to front, then the star and the red screen
     L.append("qlink_bounds=none")
-    L.append('qlinks "HOME" = transpose,cutoff,reso,amp_a,amp_d,amp_r,pan,level,cat,sound,-,-')
+    L.append('qlinks "HOME" = transpose,cut_abs,reso,amp_a,amp_d,amp_r,pan,level,cat,sound,-,-')
     return L
 
 
@@ -81,6 +81,8 @@ def browse():
     L.append('readout cx=353 cy=666 w=66 h=40 label="-" key=ginfo tsize=16 tcolor=ff4a3d')
     L.append('button cx=416 cy=666 w=56 h=52 label=">" key=gpage_next color=3a3e45')
     L.append('readout cx=1060 cy=124 w=360 h=32 label="-" key=grp box=0 tsize=20 tcolor=%s talign=right' % RED_TXT)
+    # 0.2.4: loading indicator ("Loading NN%", then the sound name) between the SOUNDS tab and the group
+    L.append('readout cx=745 cy=124 w=250 h=28 label="-" key=status box=0 tsize=16 tcolor=ff7a70 talign=left')
     L.append("list x=482 y=150 w=760 h=477 cols=2 rows=16 th=27 gap=3 key=bp_tsel order=cols tsize=16")
     L.append('button cx=572 cy=666 w=170 h=52 label="PAGE -" key=bpage_prev color=3a3e45')
     L.append('readout cx=862 cy=666 w=380 h=40 label="-" key=binfo tsize=18 tcolor=%s' % RED_TXT)
@@ -97,11 +99,15 @@ def synth():
          'art file=images/synth_bg.png fit=stretch banks="SYNTH"',
          'art file=images/macro_bg.png fit=stretch banks="MACRO"']
     rows = [(100, [("TRANSPOSE", "transpose"), ("FINE", "fine"), ("BEND RANGE", "bender"), ("PAN", "pan")]),
-            (307, [("CUTOFF", "cutoff"), ("RESO", "reso"), ("TYPE", "ftype"), ("SLOPE", "slope")])]
+            (307, [("CUTOFF", "cut_abs"), ("RESO", "reso"), ("TYPE", "ftype3"), ("SLOPE", "slope3")])]
     keys = []
     for y, knobs in rows:
         for (name, key), x in zip(knobs, (340, 590, 840, 1090)):
-            L.append('knob cx=%d cy=%d r=40 label="%s" key=%s bw=170 banks="SYNTH"' % (x, y + 98, name, key))
+            if key == "ftype3":   # 0.2.6: the ST3 filter list opens like the FX one (old ftype/slope kept for old projects)
+                L.append('popup cx=%d cy=%d w=230 h=52 label="TYPE" key=ftype3 cols=3 cw=300 accent=%s banks="SYNTH"'
+                         % (x, y + 98, RED_TXT))
+            else:
+                L.append('knob cx=%d cy=%d r=40 label="%s" key=%s bw=170 banks="SYNTH"' % (x, y + 98, name, key))
             keys.append(key)
     # PLAY row: the voice mode as a row of buttons (original names), glide on the right
     L.append('enum_h cx=440 cy=600 label="" key=vmode options="PRESET,MONO,LEGATO1,LEGATO2,POLY" sw=104 sh=46 '
@@ -117,12 +123,14 @@ def synth():
     keys += ["vmode", "part_sync", "ptime", "pcurve", "syn_eng", "-", "-", "-"]
     L.append('qlinks "SYNTH" = ' + ",".join(keys))
     # MACRO: the four performance knobs of the preset (CC 12..15), names and texts from the .sth
-    for m, x in zip("abcd", (340, 590, 840, 1090)):
-        L.append('knob cx=%d cy=262 r=44 label="MACRO %s" key=macro_%s bw=200 banks="MACRO"' % (x, m.upper(), m))
-    for i, m in enumerate("abcd"):
-        L.append('readout cx=680 cy=%d w=1040 h=40 label="-" key=macro_d%s box=0 tsize=18 tcolor=%s talign=left '
-                 'banks="MACRO"' % (464 + 56 * i, m, RED_TXT))
-    L.append('qlinks "MACRO" = macro_a,macro_b,macro_c,macro_d')
+    # 0.2.9: two rows, the 8 macros of ST3 (E..H read "-" for an ST2 sound); texts in two columns below
+    for i, m in enumerate("abcdefgh"):
+        L.append('knob cx=%d cy=%d r=40 label="MACRO %s" key=macro_%s bw=200 banks="MACRO"'
+                 % ((340, 590, 840, 1090)[i % 4], (230, 402)[i // 4], m.upper(), m))
+    for i, m in enumerate("abcdefgh"):
+        L.append('readout cx=%d cy=%d w=500 h=36 label="-" key=macro_d%s box=0 tsize=16 tcolor=%s talign=left '
+                 'banks="MACRO"' % ((386, 952)[i // 4], 542 + 38 * (i % 4), m, RED_TXT))
+    L.append('qlinks "MACRO" = ' + ",".join("macro_" + m for m in "abcdefgh"))
     return L
 
 
@@ -141,11 +149,11 @@ def envelopes():
         for (lab, k), x in zip((("ATTACK", "a"), ("DECAY", "d"), ("SUSTAIN", "s"), ("RELEASE", "r")),
                                (118, 258, 398, 538)):
             L.append('knob cx=%d cy=420 r=34 label="%s" key=%s_%s bw=120' % (x0 + x - 26, lab, name, k))
-        low = (("HOLD", "amp_h"), ("LEVEL", "volume")) if e == "a" else             (("HOLD", "mod_h"), ("FILTER", "env2_filter"), ("PITCH", "env2_pitch"))
+        low = (("HOLD", "amp_h"), ("LEVEL", "volume")) if e == "a" else             (("HOLD", "mod_h"), ("FILTER", "env2_filter"), ("PITCH", "env2_pitch_k"))
         for (lab, k), x in zip(low, (258, 398, 538)):
             L.append('knob cx=%d cy=590 r=30 label="%s" key=%s bw=120' % (x0 + x - 26, lab, k))
     L.append('qlinks "ENVELOPES" = amp_a,amp_d,amp_s,amp_r,mod_a,mod_d,mod_s,mod_r,'
-             'amp_h,volume,-,-,mod_h,env2_filter,env2_pitch,-')
+             'amp_h,volume,-,-,mod_h,env2_filter,env2_pitch_k,-')
     return L
 
 
@@ -167,24 +175,39 @@ def duo(tab, art, panels):
 
 
 def lfo():
-    L, keys = duo("LFO", "lfo_bg.png", (
-        ([("SHAPE", "lfo_shape"), ("RATE", "lfo_rate"), ("DEPTH", "lfo_depth"), ("DELAY", "lfo_delay")],
-         [("LEVEL", "lfo_level"), ("PITCH", "lfo_pitch"), ("FILTER", "lfo_filter"), ("FREE RUN", "lfo_free")]),
-        ([("SHAPE", "lfo2_shape"), ("RATE", "lfo2_rate"), ("DEPTH", "lfo2_depth"), ("PAN", "lfo2_pan")],
-         [("LEVEL", "lfo2_level"), ("PITCH", "lfo2_pitch"), ("FILTER", "lfo2_filter")])))
-    # mod wheel monitor in the LFO 1 header: the wheel scales the LFO depth of most presets
-    L.append('readout cx=345 cy=124 w=230 h=24 label="-" key=mod_info box=0 tsize=12 tcolor=ff7a70 talign=right')
-    # 0.1.16: BPM SYNC of each LFO in its header (the RATE knob then picks a division)
+    """0.2.6: the upper rows move up (cy 215) to leave a line for the LFO 1
+    PHASE knob (ST3, touch and wheel); FREE RUN is a switch beside
+    BPM SYNC; LFO 2 PAN joins the destinations of the lower row."""
+    L, keys = ["[tab LFO]", "art file=images/lfo_bg.png fit=stretch"], []
+    for x0, rows in zip((26, 650), (
+            ([("SHAPE", "lfo_shape"), ("RATE", "lfo_rate"), ("DEPTH", "lfo_depth_k"), ("DELAY/FADE", "lfo_delay")],
+             [("LEVEL", "lfo_level_k"), ("PITCH", "lfo_pitch_k"), ("FILTER", "lfo_filter_k")]),
+            ([("SHAPE", "lfo2_shape"), ("RATE", "lfo2_rate"), ("DEPTH", "lfo2_depth_k")],
+             [("LEVEL", "lfo2_level_k"), ("PITCH", "lfo2_pitch_k"), ("FILTER", "lfo2_filter_k"), ("PAN", "lfo2_pan")]))):
+        for cy, knobs in zip((215, 566), rows):
+            for i, k in enumerate(knobs + [None] * (4 - len(knobs))):
+                if k is None:
+                    keys.append("-")
+                    continue
+                name, key = k
+                L.append('knob cx=%d cy=%d r=40 label="%s" key=%s bw=140' % (x0 + 77 + 150 * i, cy, name, key))
+                keys.append(key)
+    # LFO 1 PHASE (region engine; "-" for an ST2 sound), right side of the upper area. 0.2.9.2: the
+    # fade is on the DELAY/FADE knob, which is the fade of an ST3 sound
+    L.append('knob cx=553 cy=338 r=28 label="PHASE" key=lfo_phase bw=130')
+    # mod wheel monitor: the wheel scales the LFO depth of most presets
+    L.append('readout cx=175 cy=338 w=260 h=24 label="-" key=mod_info box=0 tsize=12 tcolor=ff7a70 talign=left')
+    # 0.1.16: BPM SYNC of each LFO in its header (the RATE knob then picks a division); 0.2.6 FREE RUN switch
+    L.append('toggle cx=405 cy=124 w=130 h=34 label="FREE RUN" key=lfo_free_sw')
     L.append('toggle cx=545 cy=124 w=130 h=34 label="BPM SYNC" key=lfo_sync')
     L.append('toggle cx=1169 cy=124 w=130 h=34 label="BPM SYNC" key=lfo2_sync')
-    keys[keys.index("-")] = "lfo2_sync"      # free slot of the LFO 2 lower row
     L.append('qlinks "LFO" = ' + ",".join(keys))
     return L
 
 
 def velocity():
     L, keys = duo("VELOCITY", "vel_bg.png", (
-        ([("AMP", "vel_amp"), ("FILTER", "vel_filter"), ("PITCH", "vel_pitch"), ("RESO", "vel_res")],
+        ([("AMP", "vel_amp"), ("FILTER", "vel_filter"), ("PITCH", "vel_pitch_k"), ("RESO", "vel_res")],
          [("LFO1 DEPTH", "vel_lfo"), ("ENV2 SUS", "vel_env2s")]),
         ([("TRANSPOSE", "part_transp"), ("KEY LOW", "key_lo"), ("KEY HIGH", "key_hi")],
          [("VEL LOW", "vel_lo"), ("VEL HIGH", "vel_hi"), ("VEL CURVE", "vel_curve")])))   # 0.1.17
@@ -194,14 +217,18 @@ def velocity():
 
 def fx():
     L = ["[tab FX]", "art file=images/fx_bg.png fit=stretch"]
-    # fx_type first: the first focusable control of the page gets the data wheel (0.1.27);
-    # the slot rows take the focus with the wheel on fx_type too (tools/skin_focus_fix.py, 0.2.0)
-    L.append('stepper cx=760 cy=182 w=560 h=52 label="" key=fx_type prev=fx_type_prev next=fx_type_next box=0 '
-             'tsize=28 tcolor=%s' % RED_TXT)
+    # the first focusable control of the page gets the data wheel (0.1.27): since 0.2.4 the slot rows,
+    # which give the wheel to fx_type (tools/skin_focus_fix.py, 0.2.0); the name box is a popup
     L.append("list x=36 y=150 w=196 h=382 cols=1 rows=5 th=70 gap=8 key=fxs_tsel tsize=20")
+    # 0.2.4: the name box is a popup (fx_pick, same value as fx_type) listing every effect, between < > buttons
+    L.append('button cx=508 cy=182 w=56 h=52 label="<" key=fx_type_prev color=3a3e45')
+    L.append('popup cx=760 cy=182 w=432 h=52 label="" key=fx_pick cols=6 cw=205 accent=%s' % RED_TXT)
+    L.append('button cx=1012 cy=182 w=56 h=52 label=">" key=fx_type_next color=3a3e45')
     for n in range(5):       # one switch per slot row (0.1.7), BPM SYNC per slot (0.1.23)
-        L.append('toggle cx=264 cy=%d w=52 h=56 label="ON" key=fxon_%d' % (185 + 78 * n, n + 1))
-        L.append('toggle cx=325 cy=%d w=56 h=56 label="SYNC" key=fxsync_%d' % (185 + 78 * n, n + 1))
+        # 0.2.5: bw=62, the box (focus ring, name) hugs the button instead of the 120 px default,
+        # which reached into the slot list
+        L.append('toggle cx=264 cy=%d w=52 h=56 bw=62 label="ON" key=fxon_%d' % (185 + 78 * n, n + 1))
+        L.append('toggle cx=325 cy=%d w=56 h=56 bw=62 label="SYNC" key=fxsync_%d' % (185 + 78 * n, n + 1))
     # global switches (0.2.0): the slot ones sit beside each row
     L.append('toggle cx=110 cy=585 w=150 h=50 label="FX ON" key=fx_gon')
     L.append('toggle cx=272 cy=585 w=150 h=50 label="BPM SYNC" key=fx_gsync')
@@ -212,38 +239,116 @@ def fx():
             n = row * 4 + j + 1
             L.append('knob cx=%d cy=%d r=40 label="P%d" key=fx_p%d bw=180' % (x, cy, n, n))
     L.append('readout cx=811 cy=640 w=820 h=40 label="-" key=fx_info tsize=18 tcolor=%s' % RED_TXT)
-    L.append('qlinks "FX" = fx_p1,fx_p2,fx_p3,fx_p4,fx_p5,fx_p6,fx_p7,fx_p8,fxs,fx_type,fx_on,fx_sync,fx_ppage,fx_gon,fx_gsync,-')   # 0.2.0
+    # 0.2.4: the slot switches' column only holds the switches (its outline used to span the page and cover the rows)
+    L.append('qlinks "FX" = fx_p1,fx_p2,fx_p3,fx_p4,fx_p5,fx_p6,fx_p7,fx_p8,fxs,fx_type,fx_ppage,-,fx_on,fx_sync,fx_gon,fx_gsync')
     return L
 
 
-def setup():
-    """0.1.11: library folder chooser (like the EXVEE 80 PARAMS tab): 8 rows,
-    Q-Link 1 / data wheel = highlight, OUVRIR opens it, '..' goes up keeping the
-    folder we came from highlighted, UTILISER makes the highlighted (or the
-    browsed) folder the library. The folders are only read."""
-    a = "24425e"
-    L = ["[tab SETUP]"]
-    L.append('frame x=26 y=96 w=1228 h=176 title="BIBLIOTHEQUE SAMPLETANK"')
-    L.append('readout cx=640 cy=140 w=1180 h=46 label="-" key=lib_path tsize=32 tcolor=e8eef2 talign=left')
-    L.append('readout cx=640 cy=192 w=1180 h=40 label="-" key=lib_bdir tsize=24 tcolor=a8d7ff talign=left')
-    L.append('button cx=200 cy=328 w=348 h=64 label="UTILISER" key=lib_use color=%s' % a)
-    L.append('button cx=566 cy=328 w=348 h=64 label="OUVRIR" key=lib_open color=%s' % a)
-    L.append('button cx=910 cy=328 w=300 h=64 label="LECTEURS" key=lib_drives color=3a342e')
-    L.append('button cx=1166 cy=328 w=148 h=64 label="ACTUEL" key=lib_home color=3a342e')
-    L.append('list x=26 y=376 w=1000 h=316 cols=1 rows=8 th=35 gap=4 key=lib_dsel tsize=22')
+def panel(L, x, y, w, h, title):
+    """a frame and its title as a text of its own: the title of a frame widget
+    comes with a line that runs through the feet of the letters"""
+    L.append('frame x=%d y=%d w=%d h=%d' % (x, y, w, h))
+    L.append('text cx=%d cy=%d label="%s" align=left size=1.9 weight=600 color=ff5a5f' % (x + 18, y + 23, title))
+
+
+def lib_browser(L, w, a, title):
+    """folder list shared by SETUP and IMPORT (one browsing state): the
+    highlighted row, PAGE -/+, the folder browsed and the target line."""
+    panel(L, 26, 96, 1228, 176, title)
+    L.append('readout cx=640 cy=161 w=1180 h=42 label="-" key=lib_path tsize=32 tcolor=e8eef2 talign=left')
+    L.append('readout cx=640 cy=205 w=1180 h=38 label="-" key=lib_bdir tsize=24 tcolor=a8d7ff talign=left')
+    L.append('readout cx=640 cy=246 w=1180 h=34 label="-" key=lib_target tsize=20 tcolor=9fb0bd talign=left')
+    L.append('list x=26 y=376 w=%d h=316 cols=1 rows=8 th=35 gap=4 key=lib_dsel tsize=22' % w)
     L.append('button cx=1150 cy=416 w=200 h=64 label="PAGE -" key=lib_pgup color=%s' % a)
     L.append('readout cx=1150 cy=484 w=200 h=44 label="-" key=lib_dpage tsize=22 tcolor=a8d7ff')
     L.append('button cx=1150 cy=552 w=200 h=64 label="PAGE +" key=lib_pgdn color=%s' % a)
+
+
+def setup():
+    """0.1.11: library folder chooser (like the EXVEE 80 PARAMS tab):
+    Q-Link 1 / data wheel = highlight, OPEN opens it, '..' goes up keeping the
+    folder we came from highlighted, USE makes the highlighted (or the
+    browsed) folder the library. The folders are only read.
+    0.2.6: narrower list, the level of each engine beside it (dB, ST3 +7 by default),
+    PREVIEW / IMPORT moved to their own IMPORT tab."""
+    a = "24425e"
+    L = ["[tab SETUP]"]
+    lib_browser(L, 760, a, "SOUND LIBRARY")
+    L.append('button cx=126 cy=328 w=196 h=64 label="USE" key=lib_use color=%s' % a)
+    L.append('button cx=330 cy=328 w=196 h=64 label="OPEN" key=lib_open color=%s' % a)
+    L.append('button cx=942 cy=328 w=196 h=64 label="DRIVES" key=lib_drives color=3a342e')
+    L.append('button cx=1146 cy=328 w=196 h=64 label="CURRENT" key=lib_home color=3a342e')
     L.append('button cx=1150 cy=650 w=200 h=64 label="RESCAN" key=rescan color=3a342e')
-    L.append('readout cx=640 cy=240 w=1180 h=36 label="-" key=lib_target tsize=20 tcolor=9fb0bd talign=left')
+    panel(L, 800, 366, 226, 330, "LEVEL dB")
+    for y, lab, key in ((436, "ST2", "gain_st2"), (506, "ST3", "gain_st3"),
+                        (576, "SF2", "gain_sf2"), (646, "SFZ", "gain_sfz")):
+        L.append('knob cx=913 cy=%d r=22 label="%s" key=%s bw=200' % (y, lab, key))
     L.append("qlink_bounds=none")
-    L.append('qlinks "SETUP" = lib_dcur')
+    L.append('qlinks "SETUP" = lib_dcur,-,-,-,gain_st2,gain_st3,gain_sf2,gain_sfz')
+    return L
+
+
+def import_tab():
+    """0.2.6: SF2 / SFZ import on its own page (asked by the user). Same folder
+    list as SETUP; PREVIEW plays the highlighted .sf2 / .sfz without importing
+    it (again = next preset of a .sf2), IMPORT copies the highlighted file or
+    folder (else the browsed one) into User/."""
+    a = "24425e"
+    L = ["[tab IMPORT]"]
+    lib_browser(L, 1000, a, "IMPORT SF2 / SFZ")
+    L.append('button cx=126 cy=328 w=196 h=64 label="OPEN" key=lib_open color=%s' % a)
+    L.append('button cx=330 cy=328 w=196 h=64 label="PREVIEW" key=lib_preview color=1c4a3a')
+    L.append('button cx=534 cy=328 w=196 h=64 label="IMPORT" key=lib_import color=5a3a1c')
+    L.append('button cx=942 cy=328 w=196 h=64 label="DRIVES" key=lib_drives color=3a342e')
+    L.append('button cx=1146 cy=328 w=196 h=64 label="CURRENT" key=lib_home color=3a342e')
+    L.append("qlink_bounds=none")
+    L.append('qlinks "IMPORT" = lib_dcur')
+    return L
+
+
+def save():
+    """0.2.x: SAVE page (user presets .pnz under <library>/User/<type>/), the
+    EXVEE 80 SAVE page with the instrument type in place of the slot: type
+    pre-filled from the sound played, name typed on a QWERTY keyboard or with
+    Q-Links 2-3 (cursor, character)."""
+    a = "24425e"
+    L = ["[tab SAVE]"]
+    panel(L, 26, 100, 1228, 604, "SAVE USER PRESET")
+    L.append('readout cx=640 cy=157 w=700 h=30 label="-" key=save_info tsize=22 tcolor=9fb0bd talign=left')
+    L.append('text cx=150 cy=206 label="Type" size=1.1 color=5d6b76')
+    L.append('stepper cx=640 cy=206 w=700 h=44 label="" key=save_cat arrows=0 tsize=30 '
+             'tcolor=e8eef2 talign=left tpad=20')
+    L.append('text cx=150 cy=262 label="Name" size=1.1 color=5d6b76')
+    # 0.3.3: one cell a letter, the cursor's is filled; over them the cursor field (touch, wheel, Q-Link 2)
+    L.append('list x=296 y=243 w=624 h=38 cols=24 rows=1 th=38 gap=0 key=save_ch tap=no mark=1 tsize=24 '
+             'tcolor=e8eef2 talign=center tx=0 ttw=26')
+    L.append('stepper cx=640 cy=262 w=700 h=44 label="" key=save_cpos arrows=0 tsize=18 tcolor=a8d7ff '
+             'talign=right tpad=8')
+    L.append('button cx=1130 cy=236 w=200 h=106 label="SAVE" key=save_do color=%s' % a)
+    rows = [("1234567890", ["minus", "dot"], ["-", "."]),
+            ("QWERTYUIOP", ["plus", "hash"], ["+", "#"]),
+            ("ASDFGHJKL", ["amp", "apos", "excl"], ["&", "'", "!"])]
+    for r, (letters, xk, xl) in enumerate(rows):
+        y = 352 + 68 * r
+        keys = ["kb_" + c for c in letters] + ["kb_" + k for k in xk]
+        labels = list(letters) + xl
+        for i, (k, lb) in enumerate(zip(keys, labels)):
+            L.append('button cx=%d cy=%d w=92 h=58 label="%s" key=%s tsize=26' % (90 + 100 * i, y, lb, k))
+    L.append('toggle cx=140 cy=556 w=192 h=58 label="lower case" key=save_lower')
+    for i, (c, k) in enumerate(zip("ZXCVBNM_", ["Z", "X", "C", "V", "B", "N", "M", "under"])):
+        L.append('button cx=%d cy=556 w=92 h=58 label="%s" key=kb_%s tsize=26' % (290 + 100 * i, c, k))
+    L.append('button cx=1140 cy=556 w=192 h=58 label="BACK" key=kb_back tsize=26 color=3a342e')
+    L.append('button cx=140 cy=624 w=192 h=58 label="<" key=kb_left tsize=26 color=%s' % a)
+    L.append('button cx=340 cy=624 w=192 h=58 label=">" key=kb_right tsize=26 color=%s' % a)
+    L.append('button cx=690 cy=624 w=492 h=58 label="SPACE" key=kb_space tsize=26')
+    L.append('button cx=1090 cy=624 w=292 h=58 label="CLEAR" key=kb_clear tsize=26 color=3a342e')
+    L.append('qlinks "SAVE" = save_cat,save_cpos,save_char,-')
     return L
 
 
 def main():
     parts = [HEAD.rstrip("\n")]
-    for f in (home, browse, synth, envelopes, fx, lfo, velocity, setup):
+    for f in (home, browse, synth, envelopes, fx, lfo, velocity, save, setup, import_tab):
         parts.append("\n".join(f()))
     with open(OUT, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("\n\n".join(parts) + "\n")

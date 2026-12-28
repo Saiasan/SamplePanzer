@@ -14,6 +14,10 @@ Since 0.2.0 the FX slot rows use a copy of their row definition where the tap
 selector), as shadow_skin.py's popup wheel=1 does with "Open". "Data", the
 handle the data wheel and the Q-Link nudge, is the effect type. Every row takes
 the hardware focus, so a tap selects the slot and gives the wheel the type.
+
+0.3.4: also sets the Q-Link outline of the SAVE page. shadow_skin.py keeps 26 px
+above a field for a label; these fields have theirs on the left. The outline is
+closer above, and starts further left so that its Q mark stays off the type.
 """
 import copy
 import json
@@ -23,6 +27,7 @@ import sys
 ROWS = "fxs_tsel "    # componentData names "<list key> <row>"
 WHEEL_KEY = "fx_type"  # parameter the wheel edits on those rows
 SUFFIX = "_wheel"
+OUTLINE = {"SAVE": "248 92 748 112"}   # tab: x y w h in the plugin area
 
 
 def walk(o):
@@ -35,6 +40,17 @@ def walk(o):
     elif isinstance(o, list):
         for v in o:
             yield from walk(v)
+
+
+def pages(o):
+    if isinstance(o, dict):
+        if "tabName" in o and "qlinkBoundsData" in o:
+            yield o
+        for v in o.values():
+            yield from pages(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from pages(v)
 
 
 def to_sel(o):
@@ -82,7 +98,14 @@ def main():
             c["handle remapping"]["map"] = [{"key": "Data", "value": wheel}, {"key": "Sel", "value": sel}]
         c["bounds"]["acceptsHWFocus"] = "Yes"
         n += 1
-    if n:
+    m = 0
+    for c in pages(tui):
+        if c["tabName"] in OUTLINE and c["qlinkBoundsData"] != ["0 0 0 0"]:
+            c["qlinkBoundsData"] = [OUTLINE[c["tabName"]]]
+            m += 1
+    if m != len(OUTLINE):
+        sys.exit("skin_focus_fix: %d page outline(s) set, %d expected" % (m, len(OUTLINE)))
+    if n or m:
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             json.dump(tui, f, indent=4)   # as shadow_skin.py writes it
     print("skin_focus_fix: %d slot row(s): wheel -> %s (%s), tap -> Sel" % (n, WHEEL_KEY, wheel))

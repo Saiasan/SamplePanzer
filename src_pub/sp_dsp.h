@@ -1,8 +1,8 @@
-/* sp_dsp.h - shared DSP primitives of the SamplePanzer public edition.
+/* sp_dsp.h - shared DSP primitives of the SamplePanzer.
  *
  * Clean-room: written only from handoff/specs_pub/_primitives.md (section
  * numbers below refer to it) and handoff/specs_pub/eqcomp.md. Every effect of
- * the public edition builds on these blocks; none of them allocates memory in
+ * SamplePanzer builds on these blocks; none of them allocates memory in
  * its process call.
  *
  * Conventions

@@ -1,4 +1,4 @@
-/* sp_fx_envelope_flanger.c - Envelope Flanger (effect id 0x4e2), public edition.
+/* sp_fx_envelope_flanger.c - Envelope Flanger (effect id 0x4e2).
  *
  * Clean-room: handoff/specs_pub/0x4e2_envelope_flanger.md only (sections 4-8).
  * One sine LFO (double phase) shared by L and R, two 8192-float lines with
@@ -23,6 +23,8 @@ typedef struct {
     float fs;
     double ph;
     float rate, depth, fb;
+    float rate_k;        /* rate from the Rate knob */
+    float div, spb;      /* ST3 tempo division in beats, 0 = none */
     int rd[2], wr[2];
     float line[2][EF_LEN];
 } ef_t;
@@ -36,6 +38,7 @@ static void *ef_create(void)
     ef_t *e = (ef_t *)calloc(1, sizeof *e);
     if (!e) return NULL;
     e->fs = 44100.0f;
+    e->spb = 22050.0f;
     return e;
 }
 
@@ -48,8 +51,8 @@ static void ef_setup(void *st, float fs, uint32_t mode)
 {
     ef_t *e = (ef_t *)st;
     int c;
-    (void)mode;
     e->fs = fs;
+    e->div = sp_fx_div_beats(mode);
     for (c = 0; c < 2; c++) e->wr[c] = (e->rd[c] + EF_NOMINAL) & EF_MASK;
 }
 
@@ -60,10 +63,24 @@ static void ef_reset(void *st)
     e->ph = 0.0;
 }
 
+/* Cycles per sample: one per ST3 tempo division, else the knob. */
+static float ef_rate(const ef_t *e)
+{
+    return e->div > 0.0f && e->spb > 0.0f ? 1.0f / (e->spb * e->div) : e->rate_k;
+}
+
+static void ef_set_tempo(void *st, float spb)
+{
+    ef_t *e = (ef_t *)st;
+    e->spb = spb;
+    e->rate = ef_rate(e);
+}
+
 static void ef_set_params(void *st, const float *p, uint32_t changed)
 {
     ef_t *e = (ef_t *)st;
-    if (changed & 1u) e->rate = (float)(p[0] * 128.0f * 0.02f / e->fs);
+    if (changed & 1u) e->rate_k = (float)(p[0] * 128.0f * 0.02f / e->fs);
+    e->rate = ef_rate(e);
     if (changed & 2u) e->depth = p[1] + p[1];
     if (changed & 4u) e->fb = (float)(-(p[2] * 0.9));
 }
@@ -127,5 +144,5 @@ static float ef_law(int idx, float p)
 const sp_fx_vt sp_fx_envelope_flanger = {
     0x4e2, "Envelope Flanger", 3, k_def, NULL, k_name, k_unit,
     ef_create, ef_destroy, ef_setup, ef_reset, ef_set_params,
-    NULL, ef_process, ef_law,
+    ef_set_tempo, ef_process, ef_law,
 };

@@ -76,7 +76,7 @@ static inline int ui_fmt_vtime(char *buf, int len, double t)
 static inline int ui_fmt_vdb(char *buf, int len, double db)
 {
     double r = ui_fmt_round1(db);
-    return snprintf(buf, (size_t)len, "%.1fdB", r == 0.0 ? 0.0 : r);
+    return snprintf(buf, (size_t)len, "%.1fdB", r > -0.05 && r < 0.05 ? 0.0 : r);   /* no "-0.0dB" */
 }
 
 /* Voice editor "4.7Hz". */
@@ -89,7 +89,7 @@ static inline int ui_fmt_vhz(char *buf, int len, double hz)
 static inline int ui_fmt_vamt(char *buf, int len, double x)
 {
     double r = ui_fmt_round1(x);
-    return snprintf(buf, (size_t)len, "%.1f", r == 0.0 ? 0.0 : r);
+    return snprintf(buf, (size_t)len, "%.1f", r > -0.05 && r < 0.05 ? 0.0 : r);   /* fast-math keeps -0 in a == test */
 }
 
 /* Voice editor number without unit, 1 decimal under 100, whole above:
@@ -110,22 +110,102 @@ static inline int ui_fmt_vres(char *buf, int len, double q)
     return ui_fmt_vamt(buf, len, q);
 }
 
-/* Res knob law of the original: position p (0..1) -> 40 (1000^p - 1) / 999,
+/* Knob laws max (r^p - 1) / (r - 1), p = position 0..1.
+ * Res of the original: 40 (1000^p - 1) / 999,
  * so 1.2 at the middle. A relative edit of n steps (-63 .. 63) moves the
  * knob position from the preset value p0 toward the end of the knob:
  * n > 0 -> p0 + (1 - p0) n / 63, n < 0 -> p0 (1 + n / 63), so +63 always
  * reaches 40.0 and -63 always reaches 0.0, whatever the preset value. */
-static inline double ui_res_edit(double q, int n)
+static inline double ui_knob_edit(double x, double max, double r, int n)
 {
     double p;
-    if (!(q > 0.0)) q = 0.0;
-    if (q > 40.0) q = 40.0;
-    if (!n) return q;
-    p = log(1.0 + q * 999.0 / 40.0) / log(1000.0);
+    if (!(x > 0.0)) x = 0.0;
+    if (x > max) x = max;
+    if (!n) return x;
+    p = log(1.0 + x * (r - 1.0) / max) / log(r);
     p = n > 0 ? p + (1.0 - p) * n / 63.0 : p * (1.0 + n / 63.0);
     if (p < 0.0) p = 0.0;
     if (p > 1.0) p = 1.0;
-    return 40.0 * (pow(1000.0, p) - 1.0) / 999.0;
+    return max * (pow(r, p) - 1.0) / (r - 1.0);
+}
+
+static inline double ui_res_edit(double q, int n)
+{
+    return ui_knob_edit(q, 40.0, 1000.0, n);
+}
+
+/* LFO 1 Depth, 0..1: n steps toward 1 (n > 0, +63 always reaches 100) or
+ * toward 0 (n < 0, -64 always reaches 0), whatever the preset value. */
+#define UI_DEPTH_ABS 1000   /* 0.2.9: n = 1000 + the depth itself, 0..100 (knobs lfo_depth_k, lfo2_depth_k) */
+static inline double ui_depth_edit(double d, int n)
+{
+    if (n >= UI_DEPTH_ABS) return (n < UI_DEPTH_ABS + 100 ? n - UI_DEPTH_ABS : 100) / 100.0;
+    if (n > 0) return d < 1.0 ? d + (1.0 - d) * (n < 63 ? n : 63) / 63.0 : d;
+    return n < 0 ? d * (64 + n) / 64.0 : d;
+}
+
+/* LFO 2 Depth: add = its edit / 100, added to the preset, or the depth itself. */
+static inline float ui_depth2(float d, float add)
+{
+    return add > 5.0f ? add - (float)UI_DEPTH_ABS / 100.0f : d + add;
+}
+
+/* "lfo_depth_k", "lfo2_depth_k", with "_display" in *disp: their edit, NULL else. */
+static inline const char *ui_depthk_edit(const char *key, int *disp)
+{
+    int two = !strncmp(key, "lfo2_depth_k", 12);
+    if (!two && strncmp(key, "lfo_depth_k", 11)) return 0;
+    key += two ? 12 : 11;
+    if (*key && strcmp(key, "_display")) return 0;
+    *disp = *key != 0;
+    return two ? "lfo2_depth" : "lfo_depth";
+}
+
+/* LFO 1 Delay knob of the original: the same position law, 0.0 .. 1000 ms
+ * (30.7 at the middle), in seconds here. +63 reaches 1000 and -63 reaches
+ * 0.0. Some presets store more than 1000: the knob then ends at their own
+ * value, so nothing jumps on the first step. */
+static inline double ui_delay_edit(double t, int n)
+{
+    return ui_knob_edit(t, t > 1.0 ? t : 1.0, 1000.0, n);
+}
+
+/* LFO 1 Fade knob of SampleTank 3: 0 .. 10 s, 1 s at the middle, so
+ * 10 (81^p - 1) / 80; seconds. */
+static inline double ui_fade_edit(double t, int n)
+{
+    return ui_knob_edit(t, t > 10.0 ? t : 10.0, 81.0, n);
+}
+
+/* Cutoff knob (0.2.8): the frequency itself, 20 Hz .. 20 kHz on the law of
+ * SampleTank 3, 20 * 1000^p. k is -63..63: the middle is p = 65/128 (667 Hz)
+ * and both ends are exact. */
+static inline double ui_cut_hz(int k)
+{
+    const double m = 65.0 / 128.0;
+    double p = k <= 0 ? m * (k + 63) / 63.0 : m + (1.0 - m) * k / 63.0;
+    p = 20.0 * pow(1000.0, p < 0.0 ? 0.0 : p > 1.0 ? 1.0 : p);
+    return p >= 100.0 && p < 999.0 ? floor(p + 1e-6) : p;   /* 667.5 reads 667, as the original */
+}
+
+/* Knob position nearest to a frequency. */
+static inline int ui_cut_knob(double hz)
+{
+    const double m = 65.0 / 128.0;
+    double p = hz > 20.0 ? log(hz / 20.0) / log(1000.0) : 0.0;
+    if (p > 1.0) p = 1.0;
+    return (int)floor((p <= m ? p / m * 63.0 - 63.0 : (p - m) / (1.0 - m) * 63.0) + 0.5);
+}
+
+/* The two cutoff edits as one relative edit in 1/8 octave. cut3: 0 none,
+ * else knob position + 64; old: the relative edit of the projects made before
+ * 0.2.8; ref: cutoff of the sound the page shows, so that the layers of a
+ * sound keep their distance (0 or off: 20 kHz). */
+static inline double ui_cut_steps(int cut3, double old, double ref)
+{
+    if (cut3 <= 0) return old;
+    if (!(ref > 0.0) || ref >= 60000.0) ref = 20000.0;
+    return 8.0 * log(ui_cut_hz(cut3 - 64) / ref) / log(2.0);
 }
 
 /* Names in the order of the stored field (type 0..2, LFO wave 0..4, voice

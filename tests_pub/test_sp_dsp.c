@@ -348,7 +348,7 @@ static void test_chain(void)
     {
         int cnt;
         const sp_fx_reg_t *r = sp_fx_registry(&cnt);
-        EQ(cnt, 34, "registry: 33 spec ids + test entry");
+        EQ(cnt, 58, "registry: 33 spec ids + 24 ST3 effects + test entry");
         EQ(r[0].id, 0x4b1u, "registry first");
         check(sp_fx_lookup(0x4ef) != NULL && sp_fx_lookup(0x4c6) == NULL, "lookup", 0, 0);
     }

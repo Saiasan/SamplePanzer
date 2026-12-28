@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs mpc-vst-plugins tools/test_port.sh from Git Bash on Windows: the whole script runs inside the gcc:12
 # image (Linux gcc with ASan/UBSan and python3), so it never meets the Windows gcc or H:\ paths.
-# Public edition (vst_pub/vst.json). Run from stmpc/:  bash tools/test_port_pub.sh
+# vst_pub/vst.json. Run from stmpc/:  bash tools/test_port_pub.sh
 set -euo pipefail
 for _e in "$(dirname "$0")/local.env" "$(dirname "$0")/../local.env"; do if [ -f "$_e" ]; then set -a; . "$_e"; set +a; break; fi; done
 here="$(cd "$(dirname "$0")/.." && pwd)"

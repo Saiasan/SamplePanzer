@@ -1,10 +1,11 @@
-/* sp_voice.c - SamplePanzer public edition, voice engine (see sp_voice.h).
+/* sp_voice.c - SamplePanzer, voice engine (see sp_voice.h).
  *
  * Clean-room: handoff/specs_pub only. Section numbers below refer to
  * engine_voice.md unless another file is named.
  */
 #include "sp_voice.h"
 
+#include "ui_fmt.h"
 #include <math.h>
 #include <string.h>
 
@@ -32,7 +33,10 @@
 float sp_s1869(float x)
 {
     union { uint32_t u; float f; } c;
-    int32_t k = (int32_t)(x * 27866352.0f);       /* truncation (fistp, chop) [INFERE] */
+    int32_t k;
+    if (!(x > -9.0f)) x = -9.0f;                  /* guard: the exponent field must not overflow */
+    if (x > 9.0f) x = 9.0f;
+    k = (int32_t)(x * 27866352.0f);               /* truncation (fistp, chop) [INFERE] */
     c.u = (uint32_t)((int32_t)0x3F7A1440 + k);
     return c.f;
 }
@@ -530,7 +534,16 @@ static inline int16_t zs(const sp_zone_t *z, int64_t i, int c)
 static void reader_set_pitch(sp_reader_t *rd, float d0)
 {
     float ratio = exp2f(rd->expo0 + d0) * rd->rate_ratio;
+    float x = ratio * 32768.0f;
     long st;
+    /* step out of int32 range (or NaN): the original rounding yields a
+     * negative integer, clamped to 0 -> the reader holds its position until
+     * the pitch comes back (e.g. a bend of tens of octaves). */
+    if (!(x >= -2147483648.0f && x < 2147483648.0f)) {
+        rd->step = 0;
+        rd->kernel = sp_kernel_for_step(0);
+        return;
+    }
     if (ratio > RATIO_MAX) ratio = RATIO_MAX;
     st = lrintf(ratio * 32768.0f);
     if (st > STEP_MAX) st = STEP_MAX;
@@ -546,6 +559,8 @@ static void reader_set_pitch(sp_reader_t *rd, float d0)
 static float filt_pack(float x)
 {
     union { int32_t i; float f; } u;
+    if (!(x > -30.0f)) x = -30.0f;
+    if (x > 30.0f) x = 30.0f;
     u.i = (int32_t)0x3F7A1440 + (int32_t)lrintf(x * 8388608.0f);
     return u.f;
 }
@@ -877,7 +892,7 @@ void sp_voices_clfo_edit(sp_voices_t *e)
     if (e->l2sync_hz > 0.0f) hz = e->l2sync_hz;
     else if (e->l2rate) hz *= exp2f((float)e->l2rate / 8.0f);
     if (hz > 50.0f) hz = 50.0f;
-    d = p->clfo_depth + (float)e->l2depth * 0.01f;
+    d = ui_depth2(p->clfo_depth, (float)e->l2depth * 0.01f);
     if (!(d > 0.0f)) d = 0.0f;
     if (d > 1.0f) d = 1.0f;
     e->clfo_depth = d;
@@ -1258,12 +1273,15 @@ static void voice_block(sp_voices_t *e, sp_voice_t *v, float *mix, int n)
 
     for (c = 0; c < v->nreader; c++) {
         sp_reader_t *rd = &v->rd[c];
-        float g, pl, pr, tl, tr, dl, dr, gl, gr, f, df;
+        float g, pl, pr, tl, tr, dl, dr, gl, gr, f, df, kd;
         int idx, s;
         if (!rd->z) continue;
-        /* pitch of channel c = voice destination c (dest 0 / dest 1,
-         * engine_voice 9.1) */
-        reader_set_pitch(rd, v->dst[c] + v->g_cur / 12.0f);   /* glide ratio 2^(t/12) */
+        /* pitch of channel c = kf_c * voice destination c (dest 0 / dest 1,
+         * engine_voice 9.1 and 4.2: exponent kf * dest, kf = layer key
+         * follow; kf = 0 (fixed pitch) cancels every pitch modulation).
+         * The glide stays outside the kf product. */
+        kd = l->keytrack[c] * v->dst[c];
+        reader_set_pitch(rd, kd + v->g_cur / 12.0f);   /* glide ratio 2^(t/12) */
         /* 5-6. pan and gain. Two channels (18.1): A = reader 1 with dests
          * 14/12 and w170 * dest2, B = reader 0 with dests 15/13 and
          * (1 - dest2) * w174; w170/w174 = split gains of channels 0/1. */
@@ -1293,7 +1311,7 @@ static void voice_block(sp_voices_t *e, sp_voice_t *v, float *mix, int n)
         if (rd->ps.mode) {
             /* lot L4: PS-TS reader; pitch ratio without zone_rate/out_rate
              * (engine_psts.md 3) */
-            if (sp_psts_render(e->psts, &rd->ps, exp2f(rd->expo0 + v->dst[c] + v->g_cur / 12.0f), yl, yr, n) < 0)
+            if (sp_psts_render(e->psts, &rd->ps, exp2f(rd->expo0 + kd + v->g_cur / 12.0f), yl, yr, n) < 0)
                 rd->ended = 1;
         } else {
             reader_run(rd, yl, yr, n);

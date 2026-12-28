@@ -1,4 +1,4 @@
-/* sp_fx_parameq.c - Parametric EQ (effect id 0x4e7), public edition.
+/* sp_fx_parameq.c - Parametric EQ (effect id 0x4e7).
  *
  * Clean-room: handoff/specs_pub/0x4e7_parametric_eq.md.
  * Two cascaded peaking sections. freq = 20*10^(3p) Hz, gain = 30p-15 dB,
